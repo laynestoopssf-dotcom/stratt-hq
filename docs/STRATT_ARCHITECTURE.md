@@ -96,6 +96,28 @@ stateDiagram-v2
 
 The **critic gate** is enforced in the database: the `task_queue_critic_gate_chk` constraint rejects any row whose status is `awaiting_layne` or `approved` unless `critic_passed = true`. No code path can skip the Critic.
 
+### Dispatch pipeline (`/api/stratt/dispatch`)
+
+1. Owner check (`requireOwner`: signed-in session + `is_stratt_owner()`), then Zod validation of `{ directive, workspace_id?, skill_id? }`.
+2. **Stratt Core routing:** an explicit `skill_id` wins; otherwise Gemini picks a playbook (within `workspace_id` if given).
+3. Task inserted as `researching`, then `drafting`; the vault supervisor executes the `SKILL.md` playbook with a JSON schema built from its `output_fields`.
+4. Draft saved, status `qc_review`, then the **Critic** runs.
+5. **1x self-heal:** if the Critic fails, its notes go back to the drafter for one revision and one more Critic pass. A second failure leaves the task `failed` and the Jarvis orb in `alert`.
+
+### Critic (`/api/stratt/critic`, `src/lib/stratt/critic.ts`)
+
+- Deterministic pre-flight: `SKILL.md` `forbidden_terms` (whole-phrase match), SSN patterns and forbidden data keys in air-gapped vaults, and required `output_fields` completeness (including item counts).
+- Independent low-temperature Gemini verdict `{ passed, score, notes, violations }` covering air-gap, OBA cross-brand bleed, forbidden terms, and hook/copy quality.
+- Passes only if Gemini passes, the score meets `autonomy_thresholds.critic_min_score`, and there are no pre-flight violations. Pass moves the task to `awaiting_layne`; fail moves it to `failed`.
+- If Gemini is unavailable, the task's prior status and verdict are restored; an outage is never recorded as a verdict.
+
+### CEO edit policy
+
+- **Air-gapped vaults (`stoops_spokane`):** any `draft_payload` change resets `critic_passed` and moves `awaiting_layne`/`approved` back to `qc_review` (database trigger `task_queue_air_gap_recheck`). The Approval Drawer saves and immediately re-runs the Critic.
+- **Standard vaults:** edits keep the Critic verdict; the Approval Drawer offers **Re-run QC Critic** on demand.
+
+Models are configurable with `GEMINI_ORCHESTRATOR_MODEL` and `GEMINI_CRITIC_MODEL` (default `gemini-2.5-flash`).
+
 ## 5. Compliance Walls
 
 Each workspace's rules live in `workspaces.compliance_rules` (jsonb) so the Critic and the UI read the same source of truth.

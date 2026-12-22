@@ -1,0 +1,66 @@
+---
+skill_id: beta_outreach_cascade
+workspace_id: centravity
+title: Beta Outreach Cascade
+description: Agency-owner pain-point hook, landing page angle, and a 3-step $50/mo 60-day beta sequence ending in a 15-minute Cal.com demo.
+default_directive: Build a beta outreach cascade for independent insurance agency owners drowning in manual follow-up.
+forbidden_terms:
+  - endorsed by
+  - carrier-approved
+  - carrier approved
+  - official partner of
+  - State Farm
+  - Allstate
+  - Farmers Insurance
+  - American Family
+  - The Bearded Agent
+  - Stoops Insurance
+  - Bearded Apparel
+  - guaranteed revenue
+  - guaranteed results
+output_fields:
+  - name: pain_point_hook
+    type: string
+    description: One or two sentence opener naming a specific, felt operational pain for agency owners.
+  - name: landing_page_angle
+    type: string
+    description: Headline + subhead + 3 bullet benefits for the beta landing page, as plain text.
+  - name: sequence
+    type: string[]
+    min_items: 3
+    max_items: 3
+    description: Exactly three outreach emails (day 0, day 3, day 7). Each item includes a subject line and body.
+  - name: demo_cta
+    type: string
+    description: The closing call to action for a 15-minute Cal.com demo, including the $50/mo 60-day beta offer.
+---
+
+# Beta Outreach Cascade (Centravity)
+
+## Mission
+Fill the Centravity beta cohort: $50/month for 60 days, then standard pricing. The only conversion goal is a booked 15-minute Cal.com demo.
+
+## Audience
+Owners and operations leads of independent insurance agencies (5-40 staff) who lose renewals and cross-sells to manual follow-up, scattered spreadsheets, and slow onboarding.
+
+## Brand voice
+- Operator-to-operator. Plain, direct, specific. No hype, no exclamation marks.
+- Lead with their pain in their words ("Friday afternoon renewal scramble"), then the outcome, then the offer.
+- Numbers beat adjectives. If you cite a number, frame it as an example, never a promise.
+
+## Execution
+1. **Pain-point hook:** name one concrete workflow pain. Avoid generic "save time".
+2. **Landing page angle:** headline (max 10 words), subhead (max 25 words), three outcome bullets.
+3. **Sequence (exactly 3 emails):**
+   - Day 0: pain + one-line product promise + soft ask.
+   - Day 3: a short before/after story of one agency workflow.
+   - Day 7: the beta offer ($50/mo for 60 days, cancel anytime) + Cal.com demo link placeholder `{{cal_link}}`.
+4. **Demo CTA:** one sentence, specific, includes "15 minutes" and the beta terms.
+
+## Compliance wall
+- Centravity is independent software. Never imply that any insurance carrier endorses, approves, or partners with it.
+- Do not name captive carriers. Do not reference Layne's insurance practice or any other STRATT venture.
+- No guaranteed outcomes (revenue, retention, or close rates).
+
+## Quality bar
+Every field is filled, the sequence has exactly three emails, and the demo CTA contains the beta price and the 15-minute demo.

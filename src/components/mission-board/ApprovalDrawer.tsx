@@ -1,12 +1,23 @@
 "use client";
 
 import { useState } from "react";
-import { CheckCircle2, Loader2, Save, ShieldCheck, ShieldQuestion, XCircle } from "lucide-react";
+import {
+  CheckCircle2,
+  Loader2,
+  RefreshCw,
+  Save,
+  ShieldAlert,
+  ShieldCheck,
+  ShieldQuestion,
+  XCircle,
+} from "lucide-react";
 import { Drawer } from "@/components/ui/Drawer";
 import { Badge } from "@/components/ui/Badge";
 import { SectionLabel } from "@/components/ui/SectionLabel";
 import { useToast } from "@/components/ui/Toast";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { callStratt, strattErrorTitle } from "@/lib/stratt/api";
+import type { CriticResult } from "@/lib/stratt/types";
 import { WORKSPACES, humanize } from "@/lib/workspaces";
 import { shortId, timeAgo } from "@/lib/format";
 import type { Json, Tables, TablesUpdate } from "@/types/database";
@@ -19,7 +30,7 @@ type ApprovalDrawerProps = {
   onPatched: (id: string, patch: Partial<Tables<"task_queue">>) => void;
 };
 
-type Action = "save" | "approve" | "reject" | null;
+type Action = "save" | "approve" | "reject" | "critic" | null;
 
 export function ApprovalDrawer({ task, supervisorName, onClose, onPatched }: ApprovalDrawerProps) {
   const toast = useToast();
@@ -41,11 +52,14 @@ export function ApprovalDrawer({ task, supervisorName, onClose, onPatched }: App
     parseError = err instanceof Error ? err.message : "Invalid JSON";
   }
 
-  const closed = task.status === "approved" || task.status === "failed";
-  const canApprove = task.critic_passed && !closed && !parseError;
+  const approved = task.status === "approved";
+  const closed = approved || task.status === "failed";
+  const busy = pending !== null;
+  const airGapEditPending = workspace.airGapped && dirty;
+  const canApprove = task.critic_passed && !closed && !parseError && !airGapEditPending;
 
-  async function update(action: Exclude<Action, null>, patch: TablesUpdate<"task_queue">) {
-    if (!task) return;
+  async function update(action: "save" | "approve" | "reject", patch: TablesUpdate<"task_queue">) {
+    if (!task) return false;
     setPending(action);
     const { data, error } = await getSupabaseBrowserClient()
       .from("task_queue")
@@ -57,24 +71,63 @@ export function ApprovalDrawer({ task, supervisorName, onClose, onPatched }: App
 
     if (error) {
       toast({ kind: "error", title: "Update failed", body: error.message });
-      return;
+      return false;
     }
     onPatched(task.id, data);
     setDraftText(null);
+    return true;
+  }
+
+  async function runCritic() {
+    if (!task) return;
+    setPending("critic");
+    const result = await callStratt<CriticResult>("/api/stratt/critic", { task_id: task.id });
+    setPending(null);
+
+    if (!result.ok) {
+      toast({ kind: "error", title: strattErrorTitle(result.code, "Critic failed to run"), body: result.message });
+      return;
+    }
     toast({
-      kind: action === "reject" ? "error" : "success",
-      title:
-        action === "approve" ? "Mission approved" : action === "reject" ? "Mission rejected" : "Draft saved",
-      body: task.title,
+      kind: result.data.passed ? "success" : "error",
+      title: result.data.passed ? "Critic passed - ready for approval" : "Critic blocked this mission",
+      body: `Score ${result.data.score.toFixed(2)} (min ${result.data.min_score.toFixed(2)}). ${
+        result.data.violations.slice(0, 2).join("; ")
+      }`,
     });
+  }
+
+  async function saveDraft() {
+    if (parsedDraft === null) return;
+    if (workspace.airGapped) {
+      const saved = await update("save", { draft_payload: parsedDraft, critic_passed: false, status: "qc_review" });
+      if (saved) {
+        toast({ kind: "info", title: "Air-gap edit saved", body: "Re-running the QC Critic before approval unlocks." });
+        await runCritic();
+      }
+      return;
+    }
+    if (await update("save", { draft_payload: parsedDraft })) {
+      toast({ kind: "success", title: "Draft saved", body: "Critic verdict preserved. Re-run the Critic anytime." });
+    }
+  }
+
+  async function decide(action: "approve" | "reject") {
+    const draftPatch = dirty && parsedDraft !== null ? { draft_payload: parsedDraft } : {};
+    const ok = await update(action, { ...draftPatch, status: action === "approve" ? "approved" : "failed" });
+    if (ok) {
+      toast({
+        kind: action === "approve" ? "success" : "error",
+        title: action === "approve" ? "Mission approved" : "Mission rejected",
+        body: task?.title,
+      });
+    }
   }
 
   function handleClose() {
     setDraftText(null);
     onClose();
   }
-
-  const draftPatch = dirty && parsedDraft !== null ? { draft_payload: parsedDraft } : {};
 
   return (
     <Drawer
@@ -87,25 +140,36 @@ export function ApprovalDrawer({ task, supervisorName, onClose, onPatched }: App
         <div className="flex flex-wrap items-center gap-2">
           <Badge color={workspace.accent}>{workspace.label}</Badge>
           <Badge color={TASK_STATUS_COLORS[task.status]}>{humanize(task.status)}</Badge>
+          {workspace.airGapped && <Badge color="#f59e0b">air-gap</Badge>}
           <span className="font-mono text-[10px] text-ink-faint">{task.skill_name}</span>
         </div>
       }
       footer={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            disabled={!dirty || Boolean(parseError) || pending !== null}
-            onClick={() => update("save", draftPatch)}
+            disabled={!dirty || Boolean(parseError) || busy || approved}
+            onClick={saveDraft}
             className="flex items-center gap-1.5 rounded-md border border-line px-3 py-2 text-xs text-ink-dim transition hover:text-ink disabled:opacity-40"
           >
             {pending === "save" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-            Save draft
+            {workspace.airGapped ? "Save + re-check" : "Save draft"}
+          </button>
+          <button
+            type="button"
+            disabled={busy || approved || dirty}
+            title={dirty ? "Save your edits first" : undefined}
+            onClick={runCritic}
+            className="flex items-center gap-1.5 rounded-md border border-signal-gold/40 px-3 py-2 text-xs text-signal-gold transition hover:bg-signal-gold/10 disabled:opacity-40"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${pending === "critic" ? "animate-spin" : ""}`} />
+            Re-run QC Critic
           </button>
           <div className="ml-auto flex items-center gap-2">
             <button
               type="button"
-              disabled={closed || pending !== null}
-              onClick={() => update("reject", { ...draftPatch, status: "failed" })}
+              disabled={closed || busy}
+              onClick={() => decide("reject")}
               className="flex items-center gap-1.5 rounded-md border border-signal-crimson/50 px-3 py-2 text-xs font-medium text-signal-crimson transition hover:bg-signal-crimson/10 disabled:opacity-40"
             >
               {pending === "reject" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <XCircle className="h-3.5 w-3.5" />}
@@ -113,9 +177,15 @@ export function ApprovalDrawer({ task, supervisorName, onClose, onPatched }: App
             </button>
             <button
               type="button"
-              disabled={!canApprove || pending !== null}
-              title={task.critic_passed ? undefined : "Critic gate: the QC Critic must pass this mission first"}
-              onClick={() => update("approve", { ...draftPatch, status: "approved" })}
+              disabled={!canApprove || busy}
+              title={
+                airGapEditPending
+                  ? "Air-gap: save the edit so the Critic can re-check it"
+                  : task.critic_passed
+                    ? undefined
+                    : "Critic gate: the QC Critic must pass this mission first"
+              }
+              onClick={() => decide("approve")}
               className="flex items-center gap-1.5 rounded-md bg-signal-emerald px-3 py-2 text-xs font-semibold text-obsidian transition hover:bg-signal-emerald/90 disabled:opacity-40"
             >
               {pending === "approve" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
@@ -132,25 +202,35 @@ export function ApprovalDrawer({ task, supervisorName, onClose, onPatched }: App
           }`}
         >
           <div className="flex items-center gap-2">
-            {task.critic_passed ? (
+            {pending === "critic" ? (
+              <Loader2 className="h-4 w-4 animate-spin text-signal-gold" />
+            ) : task.critic_passed ? (
               <ShieldCheck className="h-4 w-4 text-signal-emerald" />
             ) : (
               <ShieldQuestion className="h-4 w-4 text-ink-faint" />
             )}
             <span className="text-sm font-medium text-ink">Adversarial QC Critic</span>
             <Badge color={task.critic_passed ? "#10b981" : "#8b98b0"} solid={task.critic_passed}>
-              {task.critic_passed ? "critic passed" : "not passed"}
+              {pending === "critic" ? "evaluating" : task.critic_passed ? "critic passed" : "not passed"}
             </Badge>
           </div>
-          <p className="mt-2 text-xs text-ink-dim">
-            {task.critic_notes ?? "No critic notes yet."}
-          </p>
-          {!task.critic_passed && !closed && (
+          <p className="mt-2 whitespace-pre-line text-xs text-ink-dim">{task.critic_notes ?? "No critic notes yet."}</p>
+          {!task.critic_passed && !approved && (
             <p className="mt-2 text-[11px] text-ink-faint">
               Approval is locked until the Critic passes this mission (enforced in the database).
             </p>
           )}
         </section>
+
+        {workspace.airGapped && (
+          <div className="flex gap-2 rounded-lg border border-signal-gold/40 bg-signal-gold/5 p-3 text-[11px] text-ink-dim">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-signal-gold" />
+            <p>
+              Air-gapped vault: any edit to the draft resets the Critic verdict (also enforced by a database
+              trigger) and must pass a fresh QC check before approval.
+            </p>
+          </div>
+        )}
 
         <section>
           <div className="mb-2 flex items-center justify-between">
@@ -161,8 +241,8 @@ export function ApprovalDrawer({ task, supervisorName, onClose, onPatched }: App
             value={editorText}
             onChange={(e) => setDraftText(e.target.value)}
             spellCheck={false}
-            disabled={closed}
-            rows={14}
+            disabled={approved || busy}
+            rows={16}
             className={`w-full resize-y rounded-md border bg-obsidian p-3 font-mono text-xs leading-relaxed text-ink outline-none focus:ring-2 disabled:opacity-60 ${
               parseError
                 ? "border-signal-crimson/60 focus:ring-signal-crimson/20"

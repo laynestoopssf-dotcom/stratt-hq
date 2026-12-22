@@ -1,0 +1,115 @@
+import "server-only";
+import { ApiError, GoogleGenAI } from "@google/genai";
+import { z } from "zod";
+
+export const ORCHESTRATOR_MODEL = process.env.GEMINI_ORCHESTRATOR_MODEL || "gemini-2.5-flash";
+export const CRITIC_MODEL = process.env.GEMINI_CRITIC_MODEL || "gemini-2.5-flash";
+
+export type GeminiErrorCode =
+  | "gemini_not_configured"
+  | "gemini_key_invalid"
+  | "gemini_rate_limited"
+  | "gemini_bad_output"
+  | "gemini_error";
+
+export class GeminiError extends Error {
+  constructor(
+    readonly code: GeminiErrorCode,
+    message: string,
+    readonly status = 502,
+  ) {
+    super(message);
+  }
+}
+
+let client: GoogleGenAI | null = null;
+
+export function isGeminiConfigured(): boolean {
+  return Boolean(process.env.GEMINI_API_KEY);
+}
+
+function getClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new GeminiError("gemini_not_configured", "GEMINI_API_KEY is not set in .env.local.", 503);
+  }
+  client ??= new GoogleGenAI({ apiKey });
+  return client;
+}
+
+type GenerateJsonOptions<T> = {
+  model: string;
+  system: string;
+  prompt: string;
+  /** JSON Schema subset accepted by Gemini `responseJsonSchema`. */
+  jsonSchema: Record<string, unknown>;
+  schema: z.ZodType<T>;
+  temperature: number;
+};
+
+/** Structured-output call: Gemini is constrained to `jsonSchema`, then the result is re-validated with Zod. */
+export async function generateJson<T>({
+  model,
+  system,
+  prompt,
+  jsonSchema,
+  schema,
+  temperature,
+}: GenerateJsonOptions<T>): Promise<T> {
+  let text: string | undefined;
+  try {
+    const response = await getClient().models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        systemInstruction: system,
+        temperature,
+        responseMimeType: "application/json",
+        responseJsonSchema: jsonSchema,
+      },
+    });
+    text = response.text;
+  } catch (err) {
+    throw toGeminiError(err, model);
+  }
+
+  if (!text) throw new GeminiError("gemini_bad_output", "Gemini returned an empty response.");
+
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new GeminiError("gemini_bad_output", "Gemini returned malformed JSON.");
+  }
+
+  const parsed = schema.safeParse(data);
+  if (!parsed.success) {
+    throw new GeminiError("gemini_bad_output", `Gemini output failed validation: ${z.prettifyError(parsed.error)}`);
+  }
+  return parsed.data;
+}
+
+function toGeminiError(err: unknown, model: string): GeminiError {
+  if (err instanceof GeminiError) return err;
+  if (err instanceof ApiError) {
+    if (err.status === 429) {
+      return new GeminiError("gemini_rate_limited", "Gemini rate limit or quota reached. Try again shortly.", 429);
+    }
+    if (
+      err.status === 401 ||
+      err.status === 403 ||
+      (err.status === 400 && /API_KEY_INVALID|API key not valid/i.test(err.message))
+    ) {
+      return new GeminiError(
+        "gemini_key_invalid",
+        "Google rejected GEMINI_API_KEY. Replace it in .env.local and restart the dev server.",
+        503,
+      );
+    }
+    if (err.status === 404) {
+      return new GeminiError("gemini_error", `Gemini model "${model}" was not found. Check GEMINI_*_MODEL.`);
+    }
+    return new GeminiError("gemini_error", `Gemini API error ${err.status}.`);
+  }
+  return new GeminiError("gemini_error", err instanceof Error ? err.message : "Unknown Gemini error.");
+}
