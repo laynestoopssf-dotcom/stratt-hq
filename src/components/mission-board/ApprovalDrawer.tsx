@@ -159,7 +159,7 @@ export function ApprovalDrawer({ task, supervisorName, onClose, onPatched }: App
       await navigator.clipboard.writeText(buildCursorCommand(handoff));
       toast({ kind: "info", title: "Cursor MCP command copied", body: handoff.spec_code });
     } catch {
-      toast({ kind: "error", title: "Clipboard blocked", body: "Allow clipboard access for localhost and retry." });
+      toast({ kind: "error", title: "Clipboard blocked", body: "Allow clipboard access for this site and retry." });
     }
   }
 

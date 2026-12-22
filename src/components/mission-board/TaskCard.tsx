@@ -7,7 +7,13 @@ import { timeAgo } from "@/lib/format";
 import type { Tables } from "@/types/database";
 import { TASK_STATUS_COLORS } from "./taskStatus";
 
-export function TaskCard({ task, onOpen }: { task: Tables<"task_queue">; onOpen: () => void }) {
+type TaskCardProps = {
+  task: Tables<"task_queue">;
+  onOpen: () => void;
+  vault?: { label: string; accent: string };
+};
+
+export function TaskCard({ task, onOpen, vault }: TaskCardProps) {
   const statusColor = TASK_STATUS_COLORS[task.status];
   const needsLayne = task.status === "awaiting_layne";
 
@@ -29,6 +35,12 @@ export function TaskCard({ task, onOpen }: { task: Tables<"task_queue">; onOpen:
           <ShieldQuestion className="h-3.5 w-3.5 text-ink-faint" aria-label="Critic pending" />
         )}
       </div>
+      {vault && (
+        <p className="mt-2 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider" style={{ color: vault.accent }}>
+          <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: vault.accent }} />
+          {vault.label}
+        </p>
+      )}
       <p className="mt-2 line-clamp-2 text-[13px] leading-snug text-ink">{task.title}</p>
       <div className="mt-2 flex items-center justify-between gap-2 font-mono text-[10px] text-ink-faint">
         <span className="truncate">{task.skill_name}</span>

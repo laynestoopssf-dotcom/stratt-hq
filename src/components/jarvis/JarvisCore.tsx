@@ -82,7 +82,19 @@ export function JarvisCore({ state, levelRef, liveAudio = false, className = "" 
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
 
+    // Touch drags only grab the orb when they start on the sphere; elsewhere the stage scrolls the page.
+    const onSphere = (clientX: number, clientY: number) => {
+      const rect = canvas.getBoundingClientRect();
+      const dx = clientX - rect.left - rect.width / 2;
+      const dy = clientY - rect.top - rect.height * 0.46;
+      return Math.hypot(dx, dy) <= Math.min(rect.width, rect.height) * 0.3 * 1.25;
+    };
+    const onTouchStart = (event: TouchEvent) => {
+      const touch = event.touches[0];
+      if (touch && onSphere(touch.clientX, touch.clientY)) event.preventDefault();
+    };
     const onPointerDown = (event: PointerEvent) => {
+      if (event.pointerType !== "mouse" && !onSphere(event.clientX, event.clientY)) return;
       drag.active = true;
       drag.x = event.clientX;
       drag.y = event.clientY;
@@ -101,8 +113,9 @@ export function JarvisCore({ state, levelRef, liveAudio = false, className = "" 
     };
     const onPointerUp = (event: PointerEvent) => {
       drag.active = false;
-      canvas.releasePointerCapture(event.pointerId);
+      if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
     };
+    canvas.addEventListener("touchstart", onTouchStart, { passive: false });
     canvas.addEventListener("pointerdown", onPointerDown);
     canvas.addEventListener("pointermove", onPointerMove);
     canvas.addEventListener("pointerup", onPointerUp);
@@ -247,6 +260,7 @@ export function JarvisCore({ state, levelRef, liveAudio = false, className = "" 
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
+      canvas.removeEventListener("touchstart", onTouchStart);
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerup", onPointerUp);
@@ -257,7 +271,7 @@ export function JarvisCore({ state, levelRef, liveAudio = false, className = "" 
   return (
     <canvas
       ref={canvasRef}
-      className={`block h-full w-full cursor-grab touch-none active:cursor-grabbing ${className}`}
+      className={`block h-full w-full cursor-grab touch-pan-y active:cursor-grabbing ${className}`}
     />
   );
 }

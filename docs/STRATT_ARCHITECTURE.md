@@ -271,3 +271,36 @@ sequenceDiagram
 - **Orb:** the per-frame meter derives the call state from real audio. Speaking is gold and driven by the output analyser, listening is emerald and driven by the mic analyser, and a running tool is cyan.
 - **Tools (`src/lib/live/tools.ts`):** they run in the browser as the signed-in owner with Zod-validated arguments. `get_cockpit_briefing` reads `sla_heartbeats`, `task_queue` (awaiting Layne), and `pipeline_deals` under RLS. `dispatch_mission` calls `/api/stratt/dispatch`, so the full drafter and Critic loop runs and the card appears on the board via Realtime. `decide_mission` updates only rows still in `awaiting_layne`; the database's critic gate still applies, and the persona must confirm the title out loud first. `dispatch_q_spec` calls `/api/q-relay`.
 - **Lifecycle:** `goAway` (about every 10 minutes) and dropped sockets tear down audio and show a toast. **Reconnect** mints a new token that carries the latest session-resumption handle, so the conversation continues.
+
+## 12. Phase 2B: iOS Standalone PWA + Vercel
+
+- **PWA surface:** `src/app/manifest.ts` (`/manifest.webmanifest`, standalone, portrait, `#060912`). Icons are generated with `next/og` at build time: `icon.tsx` produces `/icon/192` and `/icon/512` (the 512 also serves as the maskable icon), and `apple-icon.tsx` produces `/apple-icon` (180). `layout.tsx` sets `viewport-fit=cover`, `themeColor`, and `appleWebApp` (`black-translucent` status bar). `src/proxy.ts` lets these, `/favicon.ico`, and `/audio/*.js` through without a session, both in the matcher and in an in-function allowlist.
+- **iOS audio (`src/lib/audio/unlock.ts`):**
+  - Inside the Start/Reconnect tap and before any `await`, the call creates `AudioContext` (falling back to `webkitAudioContext`), calls `resume()`, plays a one-frame silent buffer, and sets `navigator.audioSession.type = "play-and-record"`. The audio session is restored on teardown.
+  - The capture worklet is a same-origin static file (`public/audio/pcm-capture-worklet.js`).
+  - The context is resumed again after the mic opens and whenever the page becomes visible.
+- **Wake lock (`src/hooks/useWakeLock.ts`):** the screen lock is held while a call is active and re-acquired when the page becomes visible again. A `WAKE` pill next to the call timer shows when the lock is held.
+- **Mobile layout (< 768px; the `lg:` cockpit is unchanged):**
+  - The header uses 44px icon targets and safe-area top padding.
+  - The SLA strip scrolls horizontally.
+  - The orb is 230px tall, with thumb controls stacked under it. Touch drags rotate the orb only when they start on the sphere; elsewhere, the page scrolls.
+  - Below `lg`, the Mission Board shows a sticky venture switcher (All Urgent plus the five vaults) with live `awaiting_layne` counts.
+  - Drawers are 92dvh bottom sheets (`w-full sm:max-w-xl`) with safe-area padding.
+  - `globals.css` forces 16px inputs on phones so Safari never auto-zooms.
+
+### Deployment checklist (Vercel + iPhone)
+
+1. **Vercel project:** import the repo with the Next.js preset (no build overrides). Set the environment variables below for Production (and Preview if used).
+2. **Environment variables:**
+   - Required: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, `STRATT_WEBHOOK_SECRET`, `Q_RELAY_SECRET`.
+   - Optional: `GEMINI_ORCHESTRATOR_MODEL`, `GEMINI_CRITIC_MODEL`, `GEMINI_LIVE_MODEL`, `GEMINI_LIVE_VOICE`.
+   - Only the two `NEXT_PUBLIC_` keys may reach the browser.
+3. **Supabase Auth → URL Configuration:** set Site URL to the production domain and add `https://<domain>/auth/callback` (plus any preview domain pattern) to Redirect URLs. Magic links otherwise point back at localhost.
+4. **Function duration:** dispatch, critic, q-relay, and stripe-merch export `maxDuration = 60`. Keep Fluid Compute on (the Vercel default) so `after()` Critic passes complete.
+5. **Integrations:** point Make.com/Zapier at `https://<domain>/api/webhooks/*` with `x-stratt-webhook-secret`, and point Q scripts at `/api/q-relay` with `Authorization: Bearer <Q_RELAY_SECRET>`.
+6. **Smoke test, signed out:** `/manifest.webmanifest`, `/icon/192`, `/icon/512`, `/apple-icon`, and `/audio/pcm-capture-worklet.js` return 200, while `/` redirects to `/login`.
+7. **iPhone install:**
+   - Open the domain in Safari, then Share → Add to Home Screen, and launch it from the icon.
+   - Sign in **inside the installed app with Password**. A Home Screen app has its own cookie jar, so a magic link tapped in Mail signs in Safari, not the app.
+   - Start a Boardroom Call and allow the microphone. The `WAKE` pill should appear next to the timer.
+8. **Hygiene:** `.env*` (except `.env.local.example`) and `.cursor/mcp.json` are gitignored. `npm run lint` and `npm run build` must be clean before promoting a deployment.

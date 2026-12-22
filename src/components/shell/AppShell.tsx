@@ -56,7 +56,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   // can validate the page segment for instant navigation. RLS still returns no rows to non-owners.
   return (
     <ToastProvider>
-      <div className="flex min-h-screen flex-col">
+      <div className="flex min-h-dvh flex-col">
         {state.status === "loading" ? (
           <div className="flex flex-1 items-center justify-center gap-3 font-mono text-xs uppercase tracking-[0.25em] text-ink-faint">
             <Loader2 className="h-4 w-4 animate-spin text-signal-cyan" />
@@ -74,7 +74,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             )}
           </>
         )}
-        <main hidden={!isOwner} className="flex-1 px-4 py-5 lg:px-6">
+        <main hidden={!isOwner} className="flex-1 px-3 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-4 sm:py-5 lg:px-6">
           {children}
         </main>
       </div>

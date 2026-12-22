@@ -9,6 +9,8 @@ import { readJson } from "@/lib/webhooks/effects";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import type { TablesUpdate } from "@/types/database";
 
+export const maxDuration = 60;
+
 const UNIQUE_VIOLATION = "23505";
 const CHECK_VIOLATION = "23514";
 

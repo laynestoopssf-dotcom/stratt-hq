@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Mic, MicOff } from "lucide-react";
 import { useToast } from "@/components/ui/Toast";
+import { useWakeLock } from "@/hooks/useWakeLock";
 import { WORKSPACES } from "@/lib/workspaces";
 import type { Directive } from "@/lib/schemas/directive";
 import { callStratt, strattErrorTitle } from "@/lib/stratt/api";
@@ -41,6 +42,7 @@ export function JarvisPanel() {
   const audio = useAudioLevel();
   const call = useBoardroomCall();
   const [voice, setVoice] = useStoredVoice();
+  const wakeLocked = useWakeLock(call.active);
 
   useEffect(() => () => timersRef.current.forEach((id) => window.clearTimeout(id)), []);
 
@@ -125,16 +127,16 @@ export function JarvisPanel() {
 
   return (
     <section className="relative overflow-hidden rounded-xl border border-line bg-panel/70">
-      <div className="absolute top-3 left-4 z-10 flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.25em]">
-        <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: stateColor }} />
-        <span className="text-ink-faint">Jarvis Core</span>
-        <span style={{ color: stateColor }}>
+      <div className="pointer-events-none absolute top-3 right-4 left-4 z-10 flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.25em] md:right-auto">
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: stateColor }} />
+        <span className="shrink-0 text-ink-faint">Jarvis Core</span>
+        <span className="truncate" style={{ color: stateColor }}>
           {call.active ? `boardroom call${call.model ? ` · ${call.model}` : ""}` : busy ? "routing - stratt core live" : orbState}
         </span>
       </div>
 
       {!call.active && (
-        <div className="absolute top-2.5 right-3 z-10 flex items-center gap-1">
+        <div className="absolute top-2.5 right-3 z-10 hidden items-center gap-1 md:flex">
           {JARVIS_STATES.map((option) => (
             <button
               key={option}
@@ -165,18 +167,21 @@ export function JarvisPanel() {
         </div>
       )}
 
-      <div className="relative h-[340px] w-full">
-        <JarvisCore
-          state={orbState}
-          levelRef={call.active ? call.levelRef : audio.levelRef}
-          liveAudio={call.active}
-        />
-        <div className="absolute inset-x-3 bottom-3 z-10">
+      <div className="relative">
+        <div className="h-[230px] w-full md:h-[340px]">
+          <JarvisCore
+            state={orbState}
+            levelRef={call.active ? call.levelRef : audio.levelRef}
+            liveAudio={call.active}
+          />
+        </div>
+        <div className="px-3 pb-3 md:absolute md:inset-x-3 md:bottom-3 md:z-10 md:p-0">
           <BoardroomControls
             status={call.status}
             active={call.active}
             muted={call.muted}
             startedAt={call.startedAt}
+            wakeLocked={wakeLocked}
             voice={voice}
             onVoiceChange={setVoice}
             onStart={() => startCall(false)}

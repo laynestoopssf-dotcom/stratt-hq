@@ -5,7 +5,17 @@ import { SUPABASE_ANON_KEY, SUPABASE_URL } from "@/lib/supabase/env";
 
 const PUBLIC_PREFIXES = ["/login", "/auth"];
 
+/**
+ * Fetched by iOS / browsers without a session (Add to Home Screen, icon refresh) or by the AudioWorklet
+ * loader, so they must never bounce to /login. Generated icon routes have no file extension.
+ */
+const PUBLIC_ASSET = /^\/(?:manifest\.webmanifest|favicon\.ico|(?:apple-)?icon(?:\/[\w-]+)?|audio\/[\w.-]+\.js)$/;
+
 export async function proxy(request: NextRequest) {
+  if (PUBLIC_ASSET.test(request.nextUrl.pathname)) {
+    return NextResponse.next();
+  }
+
   let response = NextResponse.next({ request });
 
   const supabase = createServerClient<Database>(SUPABASE_URL, SUPABASE_ANON_KEY, {
@@ -58,6 +68,6 @@ function redirectWithCookies(request: NextRequest, source: NextResponse, path: s
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|icon|apple-icon|audio/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|js|webmanifest)$).*)",
   ],
 };

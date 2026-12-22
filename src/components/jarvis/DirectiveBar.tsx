@@ -57,13 +57,13 @@ export function DirectiveBar({ busy, liveMode = false, onDirective, onError, onF
     <div className="space-y-2">
       <form
         onSubmit={submit}
-        className="flex items-center gap-2 rounded-lg border border-line bg-obsidian/80 p-1.5 focus-within:border-signal-cyan/50 focus-within:ring-2 focus-within:ring-signal-cyan/15"
+        className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-obsidian/80 p-1.5 focus-within:border-signal-cyan/50 focus-within:ring-2 focus-within:ring-signal-cyan/15 sm:flex-nowrap"
       >
         <select
           value={target}
           disabled={busy}
           onChange={(e) => setTarget(e.target.value as WorkspaceSlug | "auto")}
-          className="rounded-md border border-line bg-panel px-2 py-1.5 font-mono text-[11px] text-ink-dim outline-none"
+          className="min-h-11 w-full rounded-md border border-line bg-panel px-2 font-mono text-[11px] text-ink-dim outline-none sm:min-h-0 sm:w-auto sm:py-1.5"
           aria-label="Target vault"
         >
           <option value="auto">Auto-route</option>
@@ -91,7 +91,7 @@ export function DirectiveBar({ busy, liveMode = false, onDirective, onError, onF
         <button
           type="submit"
           disabled={busy}
-          className="flex items-center gap-1.5 rounded-md bg-signal-emerald px-3 py-1.5 text-xs font-semibold text-obsidian transition hover:bg-signal-emerald/90 disabled:opacity-60"
+          className="flex min-h-11 items-center gap-1.5 rounded-md bg-signal-emerald px-3 text-xs font-semibold text-obsidian sm:min-h-0 sm:py-1.5 transition hover:bg-signal-emerald/90 disabled:opacity-60"
         >
           {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CornerDownLeft className="h-3.5 w-3.5" />}
           {liveMode ? "Say it" : "Dispatch"}

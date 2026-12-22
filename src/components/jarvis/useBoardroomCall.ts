@@ -6,6 +6,7 @@ import { useToast } from "@/components/ui/Toast";
 import { MicCapture, CAPTURE_RATE } from "@/lib/audio/micCapture";
 import { PcmPlayer } from "@/lib/audio/pcmPlayer";
 import { analyserLevel, bytesToBase64 } from "@/lib/audio/pcm";
+import { createUnlockedAudioContext, enterCallAudioSession } from "@/lib/audio/unlock";
 import { callStratt, strattErrorTitle } from "@/lib/stratt/api";
 import type { LiveTokenResponse, LiveVoice } from "@/lib/live/shared";
 import { executeLiveTool } from "@/lib/live/tools";
@@ -45,6 +46,7 @@ export function useBoardroomCall() {
   const resumeHandleRef = useRef<string | null>(null);
   const frameRef = useRef(0);
   const attemptRef = useRef(0);
+  const restoreAudioSessionRef = useRef<(() => void) | null>(null);
 
   const updateStatus = useCallback((next: CallStatus) => {
     if (statusRef.current === next) return;
@@ -95,6 +97,8 @@ export function useBoardroomCall() {
       live.player.dispose();
       void live.context.close().catch(() => {});
     }
+    restoreAudioSessionRef.current?.();
+    restoreAudioSessionRef.current = null;
     pendingToolsRef.current.clear();
     levelRef.current = 0;
     setStartedAt(null);
@@ -197,11 +201,18 @@ export function useBoardroomCall() {
       userEndedRef.current = false;
       goAwayRef.current = false;
       setupDoneRef.current = false;
-      updateStatus("connecting");
 
-      // Created synchronously inside the click so the browser lets it play audio.
-      const context = new AudioContext();
-      void context.resume();
+      // Everything up to the first await runs inside the tap, which is the only window iOS allows for this.
+      let context: AudioContext;
+      try {
+        context = createUnlockedAudioContext();
+      } catch (err) {
+        toast({ kind: "error", title: "Audio unavailable", body: err instanceof Error ? err.message : "Web Audio failed." });
+        return;
+      }
+      restoreAudioSessionRef.current?.();
+      restoreAudioSessionRef.current = enterCallAudioSession();
+      updateStatus("connecting");
       const resumeHandle = resume ? resumeHandleRef.current : null;
 
       const abort = (title: string, body: string) => {
@@ -262,6 +273,8 @@ export function useBoardroomCall() {
         });
         if (liveRef.current?.session !== session) return mic.stop();
         liveRef.current.mic = mic;
+        // iOS can re-suspend the context when the mic flips the audio route.
+        if (context.state !== "running") void context.resume().catch(() => {});
 
         setStartedAt(Date.now());
         pushEntry({
@@ -314,6 +327,18 @@ export function useBoardroomCall() {
   );
 
   const clearTranscript = useCallback(() => setTranscript([]), []);
+
+  // iOS marks the context "interrupted" when the app is backgrounded or a phone call lands.
+  useEffect(() => {
+    const onVisibility = () => {
+      const context = liveRef.current?.context;
+      if (document.visibilityState === "visible" && context && context.state !== "running") {
+        void context.resume().catch(() => {});
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
 
   useEffect(
     () => () => {

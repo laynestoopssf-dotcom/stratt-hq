@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
@@ -15,6 +15,22 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "STRATT HQ - Flight Deck",
   description: "Executive AI command center and multi-venture pipeline engine.",
+  applicationName: "STRATT HQ",
+  appleWebApp: {
+    capable: true,
+    title: "Stratt HQ",
+    statusBarStyle: "black-translucent",
+  },
+  formatDetection: { telephone: false },
+  // Next emits the standard mobile-web-app-capable; iOS releases before 17.4 only honor the Apple-prefixed tag.
+  other: { "apple-mobile-web-app-capable": "yes" },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#060912",
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

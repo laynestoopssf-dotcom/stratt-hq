@@ -15,6 +15,9 @@ import {
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { formatCents } from "@/lib/format";
 
+/** Covers the deferred Critic pass scheduled with after(). */
+export const maxDuration = 60;
+
 const WORKSPACE = "bearded_apparel";
 const TRACK = "orders";
 

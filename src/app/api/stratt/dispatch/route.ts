@@ -11,6 +11,9 @@ import { routeDirective } from "@/lib/stratt/router";
 import type { DispatchResult } from "@/lib/stratt/types";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
+/** Router + drafter + Critic, plus one self-heal round, can run past short serverless defaults. */
+export const maxDuration = 60;
+
 export async function POST(request: Request) {
   const auth = await requireOwner();
   if (!auth.ok) return auth.response;

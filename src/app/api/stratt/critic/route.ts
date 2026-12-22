@@ -7,6 +7,8 @@ import { criticRequestSchema } from "@/lib/schemas/directive";
 import { runCritic } from "@/lib/stratt/critic";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
+export const maxDuration = 60;
+
 export async function POST(request: Request) {
   const auth = await requireOwner();
   if (!auth.ok) return auth.response;

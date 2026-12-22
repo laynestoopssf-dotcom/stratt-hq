@@ -1,32 +1,35 @@
 "use client";
 
 import { ShieldAlert } from "lucide-react";
-import type { WorkspaceConfig } from "@/lib/workspaces";
+import type { WorkspaceSlug } from "@/lib/workspaces";
 import type { Tables } from "@/types/database";
 import { TaskCard } from "./TaskCard";
 
 type MissionLaneProps = {
-  workspace: WorkspaceConfig;
+  label: string;
+  tagline: string;
+  accent: string;
+  airGapped?: boolean;
   tasks: Tables<"task_queue">[];
   onOpen: (taskId: string) => void;
+  /** Cross-vault lanes tag each card with its vault. */
+  vaultTag?: (slug: WorkspaceSlug) => { label: string; accent: string };
 };
 
-export function MissionLane({ workspace, tasks, onOpen }: MissionLaneProps) {
+export function MissionLane({ label, tagline, accent, airGapped, tasks, onOpen, vaultTag }: MissionLaneProps) {
   const awaiting = tasks.filter((task) => task.status === "awaiting_layne").length;
 
   return (
     <div className="flex min-w-[240px] flex-col rounded-xl border border-line bg-panel/50">
-      <div className="h-0.5 rounded-t-xl" style={{ backgroundColor: workspace.accent }} />
+      <div className="h-0.5 rounded-t-xl" style={{ backgroundColor: accent }} />
       <header className="flex items-center gap-2 px-3 py-2.5">
-        <span className="h-2 w-2 rounded-full" style={{ backgroundColor: workspace.accent }} />
+        <span className="h-2 w-2 rounded-full" style={{ backgroundColor: accent }} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            <h3 className="truncate text-sm font-medium text-ink">{workspace.label}</h3>
-            {workspace.airGapped && (
-              <ShieldAlert className="h-3 w-3 shrink-0 text-signal-gold" aria-label="Air-gapped vault" />
-            )}
+            <h3 className="truncate text-sm font-medium text-ink">{label}</h3>
+            {airGapped && <ShieldAlert className="h-3 w-3 shrink-0 text-signal-gold" aria-label="Air-gapped vault" />}
           </div>
-          <p className="truncate text-[10px] text-ink-faint">{workspace.tagline}</p>
+          <p className="truncate text-[10px] text-ink-faint">{tagline}</p>
         </div>
         <span className="font-mono text-[10px] text-ink-faint">{tasks.length}</span>
         {awaiting > 0 && (
@@ -41,7 +44,14 @@ export function MissionLane({ workspace, tasks, onOpen }: MissionLaneProps) {
             No missions in this view
           </p>
         ) : (
-          tasks.map((task) => <TaskCard key={task.id} task={task} onOpen={() => onOpen(task.id)} />)
+          tasks.map((task) => (
+            <TaskCard
+              key={task.id}
+              task={task}
+              vault={vaultTag?.(task.workspace_id)}
+              onOpen={() => onOpen(task.id)}
+            />
+          ))
         )}
       </div>
     </div>

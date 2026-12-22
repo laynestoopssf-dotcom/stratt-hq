@@ -52,10 +52,17 @@ export function LoginForm() {
       },
     });
     setPending(false);
+    // iOS Home Screen apps keep their own cookie jar; a link tapped in Mail signs in Safari instead.
+    const standalone = window.matchMedia("(display-mode: standalone)").matches;
     setNotice(
       error
         ? { kind: "error", text: error.message }
-        : { kind: "info", text: `Magic link sent to ${email}. Open it in this browser.` },
+        : {
+            kind: "info",
+            text: standalone
+              ? `Magic link sent to ${email}, but it will open in Safari, not this installed app. Use Password sign-in here.`
+              : `Magic link sent to ${email}. Open it in this browser.`,
+          },
     );
   }
 

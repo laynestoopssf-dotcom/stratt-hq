@@ -70,7 +70,7 @@ export function HandoffCard({ handoff, onPatched }: { handoff: Handoff; onPatche
       setTimeout(() => setCopied(false), 2000);
       toast({ kind: "info", title: "Cursor MCP command copied", body: `Paste into Cursor so Q picks up ${handoff.spec_code}.` });
     } catch {
-      toast({ kind: "error", title: "Clipboard blocked", body: "Allow clipboard access for localhost and retry." });
+      toast({ kind: "error", title: "Clipboard blocked", body: "Allow clipboard access for this site and retry." });
     }
   }
 

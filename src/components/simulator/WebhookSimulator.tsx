@@ -198,14 +198,15 @@ export function WebhookSimulator() {
         type="button"
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
-        className="flex items-center gap-2 rounded-md border border-line px-3 py-1.5 text-xs text-ink-dim transition hover:border-signal-gold/50 hover:text-signal-gold"
+        aria-label="Simulate webhook"
+        className="flex h-11 w-11 items-center justify-center gap-2 rounded-md text-ink-dim transition hover:border-signal-gold/50 hover:text-signal-gold md:h-auto md:w-auto md:border md:border-line md:px-3 md:py-1.5 md:text-xs"
       >
-        {running ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
+        {running ? <Loader2 className="h-4 w-4 animate-spin md:h-3.5 md:w-3.5" /> : <Zap className="h-4 w-4 md:h-3.5 md:w-3.5" />}
         <span className="hidden lg:inline">Simulate Webhook</span>
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full z-50 mt-2 w-80 rounded-lg border border-line bg-panel p-1.5 shadow-2xl shadow-black/60 animate-fade-in">
+        <div className="fixed inset-x-2 top-[calc(env(safe-area-inset-top)+3.75rem)] z-50 max-h-[70dvh] overflow-y-auto rounded-lg border border-line bg-panel p-1.5 shadow-2xl shadow-black/60 animate-fade-in sm:absolute sm:inset-x-auto sm:top-full sm:right-0 sm:mt-2 sm:w-80">
           <p className="px-2 pb-1.5 pt-1 font-mono text-[10px] uppercase tracking-wider text-ink-faint">
             Fires through live /api/webhooks/* as owner
           </p>
@@ -217,7 +218,7 @@ export function WebhookSimulator() {
                 type="button"
                 disabled={running !== null}
                 onClick={() => fire(scenario)}
-                className="flex w-full items-start gap-2.5 rounded-md px-2 py-2 text-left transition hover:bg-panel-raised disabled:opacity-50"
+                className="flex w-full items-start gap-2.5 rounded-md px-2 py-3 text-left sm:py-2 transition hover:bg-panel-raised disabled:opacity-50"
               >
                 {scenario.expectStatus === 422 ? (
                   <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-signal-gold" />
