@@ -1,5 +1,28 @@
+# dependencies
 node_modules/
+/.pnp
+.pnp.*
+
+# next.js
 .next/
+/out/
+/build
+
+# env files
 .env*
 !.env.local.example
+
+# local MCP config (template: .cursor/mcp.json.example)
 .cursor/mcp.json
+
+# misc
+.DS_Store
+*.pem
+npm-debug.log*
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+# vercel
+.vercel

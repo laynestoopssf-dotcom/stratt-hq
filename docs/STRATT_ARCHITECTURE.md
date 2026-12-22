@@ -125,7 +125,7 @@ Each workspace's rules live in `workspaces.compliance_rules` (jsonb) so the Crit
 - **Routing rule:** apparel SKUs go to **Printify**, grooming SKUs go to **Supliful**. Orders flow Stripe -> Make.com webhook -> fulfillment provider.
 - **Forbidden:** storing full card data or full shipping addresses beyond what fulfillment needs.
 
-## 6. Data Model (`supabase/migrations/001_stratt_hq_core.sql`)
+## 6. Data Model (`supabase/migrations/`)
 
 | Table | Purpose | Realtime |
 | --- | --- | --- |
@@ -142,7 +142,8 @@ All Realtime tables use `replica identity full`, so UPDATE and DELETE events car
 ## 7. Security Model
 
 - **Row Level Security** is enabled on every table.
-- **Owner-only access:** each business table has one policy, `for all to authenticated using (is_stratt_owner()) with check (is_stratt_owner())`. `is_stratt_owner()` is a `security definer` function that checks `auth.uid()` against `stratt_owners`.
+- **Owner-only access:** each business table has one policy, `for all to authenticated using (is_stratt_owner()) with check (is_stratt_owner())`. `is_stratt_owner()` runs as `security invoker` (migration 002) and checks `auth.uid()` against `stratt_owners`, relying on the read-own-row policy on that table.
+- **Explicit grants:** this project does not auto-grant new tables to API roles, so migration 003 grants `select/insert/update/delete` to `authenticated` and `service_role` and revokes `truncate` (which ignores RLS). Every new table needs the same explicit grants.
 - **Onboarding the CEO:** after signing up through Supabase Auth, run once in the SQL editor:
 
   ```sql
