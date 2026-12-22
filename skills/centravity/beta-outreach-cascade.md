@@ -2,7 +2,7 @@
 skill_id: beta_outreach_cascade
 workspace_id: centravity
 title: Beta Outreach Cascade
-description: Agency-owner pain-point hook, landing page angle, and a 3-step $50/mo 60-day beta sequence ending in a 15-minute Cal.com demo.
+description: Agency-owner pain-point hook, landing page angle, and a 3-step $75/mo 60-day beta sequence ending in a 15-minute Cal.com demo.
 default_directive: Build a beta outreach cascade for independent insurance agency owners drowning in manual follow-up.
 forbidden_terms:
   - endorsed by
@@ -32,13 +32,13 @@ output_fields:
     description: Exactly three outreach emails (day 0, day 3, day 7). Each item includes a subject line and body.
   - name: demo_cta
     type: string
-    description: The closing call to action for a 15-minute Cal.com demo, including the $50/mo 60-day beta offer.
+    description: The closing call to action for a 15-minute Cal.com demo, including the $75/mo 60-day beta offer.
 ---
 
 # Beta Outreach Cascade (Centravity)
 
 ## Mission
-Fill the Centravity beta cohort: $50/month for 60 days, then standard pricing. The only conversion goal is a booked 15-minute Cal.com demo.
+Fill the Centravity beta cohort: $75/month (capped rate) for 60 days, then standard pricing. The only conversion goal is a booked 15-minute Cal.com demo.
 
 ## Audience
 Owners and operations leads of independent insurance agencies (5-40 staff) who lose renewals and cross-sells to manual follow-up, scattered spreadsheets, and slow onboarding.
@@ -54,7 +54,7 @@ Owners and operations leads of independent insurance agencies (5-40 staff) who l
 3. **Sequence (exactly 3 emails):**
    - Day 0: pain + one-line product promise + soft ask.
    - Day 3: a short before/after story of one agency workflow.
-   - Day 7: the beta offer ($50/mo for 60 days, cancel anytime) + Cal.com demo link placeholder `{{cal_link}}`.
+   - Day 7: the beta offer ($75/mo for 60 days, cancel anytime) + Cal.com demo link placeholder `{{cal_link}}`.
 4. **Demo CTA:** one sentence, specific, includes "15 minutes" and the beta terms.
 
 ## Compliance wall

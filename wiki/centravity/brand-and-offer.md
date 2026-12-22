@@ -21,7 +21,7 @@ B2B SaaS for **insurance agency owners** who want their team's production visibl
 
 ## Offer ladder
 1. **15-minute Cal.com demo** - a fast, screen-shared walkthrough on the owner's own goals (never their customer data).
-2. **$50/mo, 60-day beta** - full product, white-glove setup, direct founder feedback channel.
+2. **$75/mo, 60-day beta** - full product, white-glove setup, direct founder feedback channel.
 3. **Full MRR tier** - standard per-agency subscription after the beta (pricing announced to beta agencies first).
 
 ## Voice

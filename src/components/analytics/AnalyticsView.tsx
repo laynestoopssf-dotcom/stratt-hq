@@ -129,7 +129,7 @@ export function AnalyticsView() {
       <div className="grid gap-3 lg:grid-cols-2 2xl:grid-cols-3">
         <VentureCard slug="centravity" heartbeats={beatsFor("centravity")} now={now}>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <Kpi label="Beta MRR" value={formatCents(centravity.betaMrrCents)} sub={`${centravity.betaSeats} beta seat(s) · $50/mo`} tone="#06b6d4" />
+            <Kpi label="Beta MRR" value={formatCents(centravity.betaMrrCents)} sub={`${centravity.betaSeats} beta seat(s) · $75/mo`} tone="#06b6d4" />
             <Kpi label="Full MRR" value={formatCents(centravity.fullMrrCents)} sub={`${centravity.fullSeats} full plan(s)`} tone="#10b981" />
             <Kpi label="Demo → beta" value={formatRate(centravity.demoToBeta)} sub={`${centravity.demos} reached demo`} />
             <Kpi label="Active pipeline" value={formatCents(centravity.pipelineCents)} sub={`${centravity.openDeals} open deal(s)`} />

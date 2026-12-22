@@ -137,7 +137,7 @@ export const WORKSPACE_ORDER: WorkspaceSlug[] = [
 ];
 
 const STAGE_LABELS: Record<string, string> = {
-  beta_50: "Beta ($50)",
+  beta_50: "Beta ($75)",
   full_mrr: "Full MRR",
   demo_noshow: "Demo No-Show",
   qr_scan: "QR Scan",
