@@ -6,6 +6,7 @@ import { StrattError } from "@/lib/api/errors";
 import { SKILL_HEARTBEATS } from "@/lib/agents";
 import { recordAgentRun } from "./ledger";
 import { getSkill, type Skill } from "@/lib/skills/loader";
+import { loadBrandWikiContext } from "@/lib/wikis/server";
 import type { Database, Json, Tables } from "@/types/database";
 import type { CriticResult } from "./types";
 
@@ -123,12 +124,20 @@ function criticPrompts(
   criticCard: Tables<"agent_cards"> | null,
   skill: Skill | undefined,
   preflight: string[],
+  wiki: string,
 ) {
   const system = `You are the Adversarial QC Critic for the "${workspace.display_name}" vault of STRATT HQ.
 You did not write this draft. Your job is to find reasons it must NOT reach the CEO. Be strict, specific, and independent.
 
 ${BRAND_WALLS}
-
+${
+  wiki
+    ? `
+Venture brand wiki (verify brand facts, offers, specs, and compliance against it; a contradiction is a violation):
+${wiki}
+`
+    : ""
+}
 Vault compliance rules (JSON):
 ${JSON.stringify(workspace.compliance_rules, null, 2)}
 
@@ -173,7 +182,7 @@ export async function runCritic(
   if (!task) throw new StrattError("task_not_found", "Mission not found.", 404);
   if (task.status === "approved") throw new StrattError("task_closed", "Approved missions cannot be re-evaluated.", 409);
 
-  const [{ data: workspace, error: workspaceError }, { data: criticCard }, skill] = await Promise.all([
+  const [{ data: workspace, error: workspaceError }, { data: criticCard }, skill, wiki] = await Promise.all([
     admin.from("workspaces").select("*").eq("id", task.workspace_id).single(),
     admin
       .from("agent_cards")
@@ -183,13 +192,14 @@ export async function runCritic(
       .eq("is_active", true)
       .maybeSingle(),
     getSkill(task.skill_name),
+    loadBrandWikiContext(admin, task.workspace_id),
   ]);
   if (workspaceError || !workspace) throw new StrattError("workspace_lookup_failed", workspaceError?.message ?? "Missing workspace", 500);
 
   await admin.from("task_queue").update({ status: "qc_review", critic_passed: false }).eq("id", taskId);
 
   const preflight = deterministicChecks(task, workspace, skill);
-  const { system, prompt } = criticPrompts(task, workspace, criticCard, skill, preflight);
+  const { system, prompt } = criticPrompts(task, workspace, criticCard, skill, preflight, wiki);
 
   const ledger = { workspace_id: task.workspace_id, agent_card_id: criticCard?.id, task_id: taskId, run_type: "critic" } as const;
 

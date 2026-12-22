@@ -112,6 +112,28 @@ async function getAgentWorkforce({ workspace_id }: z.infer<typeof liveToolArgs.g
   };
 }
 
+/** Spoken answers only need the substance; keep the tool response small for the Live context window. */
+const WIKI_SPOKEN_CHARS = 6000;
+
+async function getBrandWiki({ workspace_id }: z.infer<typeof liveToolArgs.get_brand_wiki>): Promise<ToolOutcome> {
+  const { data, error } = await getSupabaseBrowserClient()
+    .from("brand_wikis")
+    .select("slug, title, content_md, updated_at")
+    .eq("workspace_id", workspace_id)
+    .eq("is_active", true)
+    .order("slug");
+  if (error) return fail(error.message);
+  if (!data.length) return fail(`No active brand wiki for ${workspace_id}.`);
+
+  let budget = WIKI_SPOKEN_CHARS;
+  const docs = data.map((doc) => {
+    const content = doc.content_md.slice(0, Math.max(0, budget));
+    budget -= content.length;
+    return { title: doc.title, updated_at: doc.updated_at, content_md: content, truncated: content.length < doc.content_md.length };
+  });
+  return { ok: true, summary: `${workspace_id} wiki - ${data.length} doc(s)`, output: { workspace_id, docs } };
+}
+
 async function getCockpitBriefing({ workspace_id }: z.infer<typeof liveToolArgs.get_cockpit_briefing>): Promise<ToolOutcome> {
   const supabase = getSupabaseBrowserClient();
   let slaQuery = supabase.from("sla_heartbeats").select("workspace_id, check_key, status, threshold_minutes, last_pass_at");
@@ -270,6 +292,10 @@ export async function executeLiveTool(name: string | undefined, rawArgs: unknown
       case "get_agent_workforce": {
         const args = liveToolArgs.get_agent_workforce.safeParse(rawArgs ?? {});
         return args.success ? await getAgentWorkforce(args.data) : fail(z.prettifyError(args.error));
+      }
+      case "get_brand_wiki": {
+        const args = liveToolArgs.get_brand_wiki.safeParse(rawArgs);
+        return args.success ? await getBrandWiki(args.data) : fail(z.prettifyError(args.error));
       }
       case "dispatch_mission": {
         const args = liveToolArgs.dispatch_mission.safeParse(rawArgs);

@@ -328,7 +328,7 @@ sequenceDiagram
   - Critic: `critic`, with `passed`.
   - `/api/q-relay` prompt mode: `q_spec`.
 - Live voice sessions are not logged yet: a call spans vaults, while `workspace_id` is required. Tool calls made during a call (dispatch, Q-SPEC) are logged through their API routes.
-- **Rates are estimates:** USD per 1M tokens is `gemini-3.5-flash-lite` 0.10/0.40, `gemini-3.5-flash` 0.30/2.50, and `gemini-3.8-live` 3/12 (input/output). Unknown models fall back to flash. Confirm these against Google's pricing page and edit `GEMINI_RATES_PER_M`.
+- **Rates are estimates:** USD per 1M tokens is `gemini-3.5-flash-lite` 0.10/0.40 (0.30/2.50 from Phase 2D), `gemini-3.5-flash` 0.30/2.50, and `gemini-3.8-live` 3/12 (input/output). Unknown models fall back to flash. Confirm these against Google's pricing page and edit `GEMINI_RATES_PER_M`.
 - Playbook fields may declare `max_chars`. The Critic's deterministic pre-flight flags overruns as `Limit:` violations, so the self-heal revision fixes them instead of aborting the mission.
 
 ### Playbooks
@@ -349,3 +349,94 @@ sequenceDiagram
 - The persona describes the three-tier hierarchy (Stratt Core, then 5 Supervisors and 5 Critics) and says she directs sub-agents rather than running departments herself. It also covers Bearded Apparel being pre-launch, and Little Blueberry's KDP automation with Layne's two human gates.
 - The new fifth tool, `get_agent_workforce({ workspace_id? })`, returns each department's stage, badge, and both agents (name, role, autonomy mode, all-time and 7-day runs, missions, tokens, USD, average seconds, Critic pass %, latest mission), plus fleet totals and the Critic first-pass rate.
 - `get_cockpit_briefing` now also returns `operating_stages` and a 7-day workforce rollup.
+
+## 14. Phase 2D: Brand Wikis, Cross-Venture Analytics, KDP Book Studio
+
+### Migration 007 (`007_wikis_analytics_and_kdp_studio.sql`)
+- **New tables:**
+  - `brand_wikis`: `workspace_id`, `slug`, `title`, `content_md` (at most 60k characters), `is_active`; unique on `(workspace_id, slug)`.
+  - `kdp_royalty_entries`: `report_month` (`YYYY-MM`), title, ASIN, format, marketplace, net units, KENP, currency, `royalty_amount`, and a unique `row_hash`.
+  - `kdp_book_projects`: trim, bleed, paper, even page count from 24 to 828, `plate_count`, an `https` QR URL, cover path and approval, `kdp_metadata` JSON, and `status` (`draft | artwork_review | print_ready | uploaded_to_kdp`). A unique `source_task_id` makes promotion from a mission idempotent.
+  - `kdp_book_plates`: `plate_number`, caption, prompt, `status` (`queued | generating | awaiting_layne | approved | rejected`), `revision_note`, `storage_path`.
+- **Access:** same model as `agent_runs`. Owner-only RLS via `is_stratt_owner()`; select/insert/update/delete for `authenticated` and `service_role`; no truncate; nothing for `anon`. All four tables are in `supabase_realtime` with replica identity full.
+- **Storage:** private bucket `kdp-assets` (50 MB limit; PNG, JPEG, WebP, PDF). Four owner-only policies on `storage.objects` cover read, upload, update, and delete.
+- **Ledger:**
+  - `agent_runs.run_type` gains `image_generation`.
+  - `gemini-3.5-flash-lite` is now priced at $0.30 / $2.50 per 1M tokens (was 0.10 / 0.40), and existing flash-lite rows were re-priced. `gemini-3.8-flash` is added at $0.75 / $3.75.
+  - Image models bill image output at $30 per 1M tokens. A 2K plate costs about $0.055 with thinking tokens included; 1K costs about $0.034.
+- **Seeds:**
+  - 14 *Color Your Friends* royalty lines (Jun to Dec 2026; Amazon.com, .ca, .co.uk). December is an unsettled Orders line with 0 royalty.
+  - The five wiki pages.
+
+### Brand wikis (`wiki/<workspace_id>/*.md`, `src/lib/wikis/server.ts`)
+- **Repo defaults** (each file has a `title:` frontmatter):
+  - `centravity/brand-and-offer`
+  - `stoops_spokane/public-brand-and-airgap`
+  - `neon_safari/channel-and-bridge`
+  - `little_blueberry/catalog-and-kdp-specs`
+  - `bearded_apparel/prelaunch-discovery-brief`
+- `loadBrandWikiContext` reads the active DB pages for the vault, falls back to the repo files, and caps the result at 16k characters. Both the Supervisor prompt (`drafter.ts`, as the source of truth it must never contradict) and the Critic prompt (`critic.ts`, where a contradiction counts as a violation) receive it. Only the dispatched vault's wiki is ever loaded.
+- **Wikis drawer** (top bar):
+  - Vault tabs, preview or edit, and an Injected/Paused toggle (`is_active`).
+  - Cmd+S saves straight to Supabase under owner RLS.
+  - "Reset to Repo Default" calls `POST /api/stratt/wikis/reset`.
+- **Live voice:** the sixth tool is `get_brand_wiki({ workspace_id })`, which returns the vault's active pages (at most 6k characters).
+- **Verified:** a canary rule was added to the Neon Safari wiki in the DB only. The next real dispatch's `bridge_cta` ended with that exact sentence, and the reset route then restored the repo text.
+
+### `/analytics` (`src/components/analytics/`, `src/lib/analytics/`)
+- Realtime over `pipeline_deals`, `sla_heartbeats`, `task_queue`, and `kdp_royalty_entries`. Each venture card shows its SLA chips.
+- **centravity:** Beta MRR (`beta_50`) vs Full MRR (`full_mrr`) with a mix bar, demo-to-beta conversion (paid ÷ deals that reached a demo), and open pipeline value.
+- **little_blueberry:**
+  - Settled royalties, converted to approximate USD with static FX.
+  - Estimated royalties: units in month/title/marketplace groups with no paid line, times that title's trailing USD per unit. A group's estimate disappears once its settled line arrives, so units are never counted twice.
+  - Net units, QR opt-ins (`parent_optin` cohorts), and unit-to-opt-in conversion.
+  - A monthly bar chart and per-marketplace totals.
+- **neon_safari:** published and bridged shorts (and how many in the last 30 days), drafts in progress, bridge clicks and CTR, and approved missions.
+- **bearded_apparel:**
+  - Niche Scout scorecard: margins parsed from each scout's `test_sku_pairing` and how many bundles clear the 60% floor.
+  - Printify + Supliful Bundle Margin Calculator: retail minus blank/print, Supliful unit, both shipments, and Stripe 2.9% + $0.30. It shows net margin and the retail price that would clear 60%.
+- **stoops_spokane:** partner-referral counts by stage, partner-reported referral volume, handoffs, and intake SLA health. Only aggregate counts appear; no names or contacts are ever rendered.
+- **KDP importer** (`kdpImport.ts`):
+  - SheetJS runs in the browser and scans every sheet for a header row.
+  - It normalizes Title, ASIN/ISBN, Marketplace, Format (taken from the column, else the sheet name), Net Units / Paid Units, KENP, Currency (taken from the column, else inferred from the marketplace), and Royalty.
+  - The month comes from Royalty/Order Date, else the filename, else a month picker.
+  - `row_hash = sha256("month|title|asin|format|marketplace|currency|units|kenp|royalty#n")`, where `n` is the occurrence of an identical line within the file. This byte-matches the SQL seed. The upsert uses `onConflict: row_hash, ignoreDuplicates`.
+  - "Load Sample KDP Export" builds a KDP-shaped `.xlsx` that repeats one seeded line. Verified result: 3 new and 1 duplicate; a re-import gives 0 new and 4 duplicates.
+- `xlsx` is installed from the SheetJS CDN tarball (0.20.3), because the npm `xlsx@0.18.5` has unpatched advisories.
+
+### KDP Book Studio (`/kdp`, `src/components/kdp/`, `src/lib/kdp/`)
+- **Gates:** Gate 1 is Layne approving every piece of art. Gate 2 is Layne uploading the PDFs and pasting the metadata on kdp.amazon.com. Nothing publishes automatically.
+- **Promotion:** "Open in KDP Book Studio" in the ApprovalDrawer (on `little_blueberry` + `kdp_book_production_pack` missions) calls `POST /api/stratt/kdp-project { task_id }`.
+  - It parses the pack: title/subtitle, trim spec, THEME + PLATE batch, cover brief, keywords, HTML description, BISAC, and the AI checklist.
+  - One Supervisor `drafting` call tops the manifest up to `plate_count` (48) and keeps the playbook's own plates first.
+  - It inserts the project and the plate rows. A second call returns the same project.
+  - `{ title, concept, plate_count }` creates a project directly from `/kdp`.
+- **`POST /api/stratt/kdp-image { project_id, target: n | "cover", note? }`:**
+  - Owner-gated, with `maxDuration` 60, and makes one image per call.
+  - Model: `GEMINI_IMAGE_MODEL`, else the first available of `gemini-nano-banana-3`, `gemini-nano-banana-2.1`, `gemini-3.1-flash-image`, `gemini-3.1-flash-lite-image` (via `models.list`). It uses `generateContent` with `responseModalities: ["IMAGE"]`, aspect ratio 3:4, and `GEMINI_IMAGE_SIZE` (default 2K, 1752x2336, about 226 DPI over the safe area).
+  - Plates are prompted as pure black outline art on #FFFFFF with closed shapes, no grayscale, and no text. Covers are prompted as a vibrant full-bleed illustration with a calm top third for the title band.
+  - The output (JPEG from nano-banana-3) and a 360px `sharp` thumbnail go to `kdp-assets`. The previous asset is deleted, the run is logged as `image_generation`, and the plate moves to `awaiting_layne`. On failure the prior status is restored.
+  - A 402 or zero-limit free-tier error becomes `image_billing_required`.
+- **Studio UI:**
+  - "Generate Next 4 Plates" runs a client queue over queued and rejected plates (rejected plates are retried with their tweak note), with a progress bar, running cost, and Stop.
+  - "Generate / Regenerate Cover".
+  - Batch upload by drag-and-drop or file picker: `cover*` goes to the cover, a number in the filename goes to that plate, and the rest fill empty slots. Uploads are PNG/JPG only (pdf-lib cannot embed WebP), with browser-made thumbnails. On a billing error the studio shows a notice and this upload path is the fallback.
+  - The Gate 1 contact sheet shows the cover plus every plate. Zooming opens a full-resolution lightbox with previous/next buttons and arrow keys; Approve, Reject + note, Regenerate with note, and Upload art are available there and on each tile. "Approve All Awaiting" approves in bulk.
+  - The project status moves to `print_ready` automatically once the cover and every plate slot are approved.
+- **Print compiler** (`compile.ts`, pdf-lib + qrcode, runs in the browser):
+  - **Interior:** 612x792 pt (8.625x11.25 in with bleed) with a 0.375" safe margin.
+    - Page 1 is "This Book Belongs To", page 2 is blank, then each plate sits on its own page backed by a blank.
+    - The bonus page carries a vector QR code for `qr_bonus_url`, followed by a final blank.
+    - 96 pages hold **46 plate slots**, so 2 of the 48 plates are spares. Approved plates fill slots first in plate order. Unapproved slots compile as labelled DRAFT placeholders, and the filename gets `-DRAFT`.
+  - **Wrap cover:** spine = pages × 0.002252 (white or standard color), 0.0025 (cream), or 0.002347 (premium color). Width = 2 × trim + spine + 0.25; height = trim + 0.25.
+    - Back cover: blurb, QR badge, and a white 2.0 x 1.2 in ISBN box 0.25" from the bottom trim and from the spine fold.
+    - Spine text appears only from 80 pages up.
+    - Front: the art (cover-fit, clipped) with a vector title band and the imprint.
+  - **Verified:** 96 × 0.002252 = 0.216192" spine, 17.466192 x 11.25 in (1257.57 x 810 pt), 96 interior pages at 612x792, and the barcode box at x = 6.375", y = 0.375".
+- **Gate 2 packet:**
+  - Copy buttons for title, subtitle, author/imprint (*The Bearded Bear* or *Little Blueberry Publishing*), the HTML description, the 7 keyword boxes (each with a character badge against the 50-character limit), BISAC, the KDP dropdowns (paper, trim, bleed, matte finish, page count), and the AI-generated content disclosure (images AI-generated, naming the model; text answer toggleable).
+  - "I uploaded this to KDP" sets `uploaded_to_kdp`.
+
+### Navigation
+- From `md` up, the top bar has Flight Deck, Pipelines, Agents, Analytics, and KDP Studio.
+- Below `md`, a fixed bottom tab bar (`BottomTabBar.tsx`) with safe-area padding carries the same five links. The phone top bar keeps the SLA strip and the icon triggers (Simulate, Wikis, Org, Q Relay).

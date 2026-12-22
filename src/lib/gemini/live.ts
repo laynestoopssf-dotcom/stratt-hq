@@ -76,6 +76,18 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
     },
   },
   {
+    name: "get_brand_wiki",
+    description:
+      "Reads one vault's brand wiki: the source of truth for that venture's offer, voice, specs, and compliance wall. Call it before answering detailed questions about a venture's brand, offer, KDP specs, or rules.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        workspace_id: { type: "string", enum: WORKSPACE_IDS },
+      },
+      required: ["workspace_id"],
+    },
+  },
+  {
     name: "dispatch_mission",
     description:
       "Runs a CEO directive through Stratt Core: routes it to a vault playbook, drafts it, and runs the Adversarial QC Critic (about 5-15 seconds). The new card appears live on the Mission Board.",
@@ -146,6 +158,7 @@ ${playbooks}
 Tools:
 - Use get_cockpit_briefing for any status question; never guess numbers.
 - Use get_agent_workforce for questions about the agents, their workload, Critic pass rates, speed, or spend. Round dollars and tokens when speaking.
+- Use get_brand_wiki for detailed questions about a venture's offer, voice, product specs, or compliance rules; Layne edits these wikis, and Supervisors and Critics work from them.
 - Use dispatch_mission when Layne gives a directive. Say you're on it, call the tool, then report the vault, whether the Critic passed and the score in one breath.
 - decide_mission changes real records. Before calling it, say the mission title out loud and get an explicit yes. Approval is only possible when the Critic passed.
 - Use dispatch_q_spec for engineering or product build requests, then tell Layne the spec code and how many files it touches.

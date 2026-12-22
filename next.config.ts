@@ -3,9 +3,9 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
-  // SKILL.md playbooks are read from disk at request time by /api/stratt/*.
+  // SKILL.md playbooks and brand wiki repo defaults are read from disk at request time by /api/stratt/*.
   outputFileTracingIncludes: {
-    "/api/stratt/**": ["./skills/**/*.md"],
+    "/api/stratt/**": ["./skills/**/*.md", "./wiki/**/*.md"],
   },
   turbopack: {
     rules: {

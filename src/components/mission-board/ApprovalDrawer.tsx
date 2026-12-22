@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import {
+  BookOpenCheck,
   CheckCircle2,
   ClipboardCopy,
   GitPullRequest,
@@ -33,10 +35,11 @@ type ApprovalDrawerProps = {
   onPatched: (id: string, patch: Partial<Tables<"task_queue">>) => void;
 };
 
-type Action = "save" | "approve" | "reject" | "critic" | "qspec" | null;
+type Action = "save" | "approve" | "reject" | "critic" | "qspec" | "kdp" | null;
 
 export function ApprovalDrawer({ task, supervisorName, onClose, onPatched }: ApprovalDrawerProps) {
   const toast = useToast();
+  const router = useRouter();
   const [draftText, setDraftText] = useState<string | null>(null);
   const [pending, setPending] = useState<Action>(null);
   const [qRequest, setQRequest] = useState<string | null>(null);
@@ -168,6 +171,23 @@ export function ApprovalDrawer({ task, supervisorName, onClose, onPatched }: App
     onClose();
   }
 
+  const isKdpPack = task.workspace_id === "little_blueberry" && task.skill_name === "kdp_book_production_pack";
+
+  async function openInBookStudio() {
+    if (!task) return;
+    setPending("kdp");
+    const result = await callStratt<{ project_id: string; created: boolean }>("/api/stratt/kdp-project", { task_id: task.id });
+    setPending(null);
+    if (!result.ok) {
+      toast({ kind: "error", title: strattErrorTitle(result.code, "Book Studio promotion failed"), body: result.message });
+      return;
+    }
+    if (result.data.created) {
+      toast({ kind: "success", title: "KDP project created", body: "Plate manifest ready for Gate 1 artwork." });
+    }
+    router.push(`/kdp?project=${result.data.project_id}`);
+  }
+
   return (
     <Drawer
       open
@@ -290,6 +310,29 @@ export function ApprovalDrawer({ task, supervisorName, onClose, onPatched }: App
           />
           {parseError && <p className="mt-1 text-[11px] text-signal-crimson">{parseError}</p>}
         </section>
+
+        {isKdpPack && (
+          <section className="rounded-lg border border-signal-indigo/40 bg-signal-indigo/5 p-3">
+            <div className="mb-2 flex items-center gap-2">
+              <BookOpenCheck className="h-4 w-4 text-signal-indigo" />
+              <span className="text-sm font-medium text-ink">KDP Book Studio</span>
+            </div>
+            <p className="text-[11px] text-ink-dim">
+              Promote this pack into a print project: plate manifest, AI line art, your Gate 1 approvals, and the
+              KDP-ready interior + wrap cover PDFs.
+            </p>
+            <button
+              type="button"
+              disabled={busy || task.status === "failed" || dirty}
+              title={dirty ? "Save your edits first" : undefined}
+              onClick={openInBookStudio}
+              className="mt-2 flex min-h-11 items-center gap-1.5 rounded-md bg-signal-indigo px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-signal-indigo/90 disabled:opacity-40 md:min-h-0"
+            >
+              {pending === "kdp" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <BookOpenCheck className="h-3.5 w-3.5" />}
+              {pending === "kdp" ? "Building plate manifest..." : "Open in KDP Book Studio"}
+            </button>
+          </section>
+        )}
 
         <section className="rounded-lg border border-signal-cyan/30 bg-signal-cyan/5 p-3">
           <div className="mb-2 flex items-center gap-2">

@@ -202,7 +202,7 @@ export function WebhookSimulator() {
         className="flex h-11 w-11 items-center justify-center gap-2 rounded-md text-ink-dim transition hover:border-signal-gold/50 hover:text-signal-gold md:h-auto md:w-auto md:border md:border-line md:px-3 md:py-1.5 md:text-xs"
       >
         {running ? <Loader2 className="h-4 w-4 animate-spin md:h-3.5 md:w-3.5" /> : <Zap className="h-4 w-4 md:h-3.5 md:w-3.5" />}
-        <span className="hidden lg:inline">Simulate Webhook</span>
+        <span className="hidden xl:inline">Simulate Webhook</span>
       </button>
 
       {open && (

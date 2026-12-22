@@ -12,7 +12,11 @@ export type LiveTable =
   | "dev_handoffs"
   | "agent_cards"
   | "agent_runs"
-  | "workspaces";
+  | "workspaces"
+  | "brand_wikis"
+  | "kdp_royalty_entries"
+  | "kdp_book_projects"
+  | "kdp_book_plates";
 
 type Options<T extends LiveTable> = {
   orderBy: keyof Tables<T> & string;

@@ -7,7 +7,7 @@ export type OperatingStage = (typeof OPERATING_STAGES)[number];
 export const AUTONOMY_MODES = ["manual", "supervised", "proactive"] as const;
 export type AutonomyMode = (typeof AUTONOMY_MODES)[number];
 
-export const RUN_TYPES = ["routing", "drafting", "revision", "critic", "q_spec", "live_voice"] as const;
+export const RUN_TYPES = ["routing", "drafting", "revision", "critic", "q_spec", "live_voice", "image_generation"] as const;
 export type RunType = (typeof RUN_TYPES)[number];
 
 /** Department badge shown on /agents for each vault. */
@@ -26,6 +26,7 @@ export const RUN_TYPE_LABELS: Record<RunType, string> = {
   critic: "Critic",
   q_spec: "Q-SPEC",
   live_voice: "Live voice",
+  image_generation: "Image",
 };
 
 export const OPERATING_STAGE_LABELS: Record<OperatingStage, string> = {

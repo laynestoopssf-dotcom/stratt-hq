@@ -148,6 +148,48 @@ export type Database = {
           },
         ]
       }
+      brand_wikis: {
+        Row: {
+          content_md: string
+          created_at: string
+          id: string
+          is_active: boolean
+          slug: string
+          title: string
+          updated_at: string
+          workspace_id: Database["public"]["Enums"]["workspace_slug"]
+        }
+        ComputedFields: never
+        Insert: {
+          content_md: string
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          slug: string
+          title: string
+          updated_at?: string
+          workspace_id: Database["public"]["Enums"]["workspace_slug"]
+        }
+        Update: {
+          content_md?: string
+          created_at?: string
+          id?: string
+          is_active?: boolean
+          slug?: string
+          title?: string
+          updated_at?: string
+          workspace_id?: Database["public"]["Enums"]["workspace_slug"]
+        }
+        Relationships: [
+          {
+            foreignKeyName: "brand_wikis_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       dev_handoffs: {
         Row: {
           acceptance_criteria: string[]
@@ -202,6 +244,199 @@ export type Database = {
           },
           {
             foreignKeyName: "dev_handoffs_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      kdp_book_plates: {
+        Row: {
+          caption: string | null
+          created_at: string
+          id: string
+          plate_number: number
+          project_id: string
+          prompt: string
+          revision_note: string | null
+          status: string
+          storage_path: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          caption?: string | null
+          created_at?: string
+          id?: string
+          plate_number: number
+          project_id: string
+          prompt: string
+          revision_note?: string | null
+          status?: string
+          storage_path?: string | null
+          updated_at?: string
+        }
+        Update: {
+          caption?: string | null
+          created_at?: string
+          id?: string
+          plate_number?: number
+          project_id?: string
+          prompt?: string
+          revision_note?: string | null
+          status?: string
+          storage_path?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "kdp_book_plates_project_id_fkey"
+            columns: ["project_id"]
+            isOneToOne: false
+            referencedRelation: "kdp_book_projects"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      kdp_book_projects: {
+        Row: {
+          author_imprint: string
+          cover_approved: boolean
+          cover_prompt: string | null
+          cover_storage_path: string | null
+          created_at: string
+          id: string
+          include_bleed: boolean
+          interior_page_count: number
+          kdp_metadata: NonNullable<Json>
+          paper_type: string
+          plate_count: number
+          qr_bonus_headline: string | null
+          qr_bonus_url: string
+          source_task_id: string | null
+          status: string
+          subtitle: string | null
+          title: string
+          trim_height_in: number
+          trim_width_in: number
+          updated_at: string
+          workspace_id: Database["public"]["Enums"]["workspace_slug"]
+        }
+        ComputedFields: never
+        Insert: {
+          author_imprint?: string
+          cover_approved?: boolean
+          cover_prompt?: string | null
+          cover_storage_path?: string | null
+          created_at?: string
+          id?: string
+          include_bleed?: boolean
+          interior_page_count?: number
+          kdp_metadata?: NonNullable<Json>
+          paper_type?: string
+          plate_count?: number
+          qr_bonus_headline?: string | null
+          qr_bonus_url?: string
+          source_task_id?: string | null
+          status?: string
+          subtitle?: string | null
+          title: string
+          trim_height_in?: number
+          trim_width_in?: number
+          updated_at?: string
+          workspace_id?: Database["public"]["Enums"]["workspace_slug"]
+        }
+        Update: {
+          author_imprint?: string
+          cover_approved?: boolean
+          cover_prompt?: string | null
+          cover_storage_path?: string | null
+          created_at?: string
+          id?: string
+          include_bleed?: boolean
+          interior_page_count?: number
+          kdp_metadata?: NonNullable<Json>
+          paper_type?: string
+          plate_count?: number
+          qr_bonus_headline?: string | null
+          qr_bonus_url?: string
+          source_task_id?: string | null
+          status?: string
+          subtitle?: string | null
+          title?: string
+          trim_height_in?: number
+          trim_width_in?: number
+          updated_at?: string
+          workspace_id?: Database["public"]["Enums"]["workspace_slug"]
+        }
+        Relationships: [
+          {
+            foreignKeyName: "kdp_book_projects_source_task_id_fkey"
+            columns: ["source_task_id"]
+            isOneToOne: false
+            referencedRelation: "task_queue"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "kdp_book_projects_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      kdp_royalty_entries: {
+        Row: {
+          asin: string | null
+          created_at: string
+          currency: string
+          format: string
+          id: string
+          kenp_read: number
+          marketplace: string
+          net_units: number
+          report_month: string
+          row_hash: string
+          royalty_amount: number
+          title: string
+          workspace_id: Database["public"]["Enums"]["workspace_slug"]
+        }
+        ComputedFields: never
+        Insert: {
+          asin?: string | null
+          created_at?: string
+          currency?: string
+          format: string
+          id?: string
+          kenp_read?: number
+          marketplace?: string
+          net_units?: number
+          report_month: string
+          row_hash: string
+          royalty_amount?: number
+          title: string
+          workspace_id?: Database["public"]["Enums"]["workspace_slug"]
+        }
+        Update: {
+          asin?: string | null
+          created_at?: string
+          currency?: string
+          format?: string
+          id?: string
+          kenp_read?: number
+          marketplace?: string
+          net_units?: number
+          report_month?: string
+          row_hash?: string
+          royalty_amount?: number
+          title?: string
+          workspace_id?: Database["public"]["Enums"]["workspace_slug"]
+        }
+        Relationships: [
+          {
+            foreignKeyName: "kdp_royalty_entries_workspace_id_fkey"
             columns: ["workspace_id"]
             isOneToOne: false
             referencedRelation: "workspaces"

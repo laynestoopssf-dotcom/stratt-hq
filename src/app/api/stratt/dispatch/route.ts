@@ -11,6 +11,7 @@ import { recordAgentRun } from "@/lib/stratt/ledger";
 import { routeDirective } from "@/lib/stratt/router";
 import type { DispatchResult } from "@/lib/stratt/types";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { loadBrandWikiContext } from "@/lib/wikis/server";
 
 /** Router + drafter + Critic, plus one self-heal round, can run past short serverless defaults. */
 export const maxDuration = 60;
@@ -34,7 +35,7 @@ export async function POST(request: Request) {
     const route = await routeDirective(body.data, await loadSkills());
     const { skill } = route;
 
-    const [{ data: workspace }, { data: supervisor }] = await Promise.all([
+    const [{ data: workspace }, { data: supervisor }, wiki] = await Promise.all([
       admin.from("workspaces").select("*").eq("id", skill.workspace_id).single(),
       admin
         .from("agent_cards")
@@ -43,6 +44,7 @@ export async function POST(request: Request) {
         .eq("role", "supervisor")
         .eq("is_active", true)
         .maybeSingle(),
+      loadBrandWikiContext(admin, skill.workspace_id),
     ]);
     if (!workspace) throw new StrattError("workspace_lookup_failed", "Workspace not found.", 500);
 
@@ -89,7 +91,7 @@ export async function POST(request: Request) {
         run_type: revision ? "revision" : "drafting",
       } as const;
       try {
-        const { data, usage } = await generateDraft({ skill, workspace, supervisor, directive, revision });
+        const { data, usage } = await generateDraft({ skill, workspace, supervisor, directive, wiki, revision });
         await recordAgentRun(admin, {
           ...ledger,
           usage,

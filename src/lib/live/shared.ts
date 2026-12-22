@@ -9,6 +9,7 @@ export const DEFAULT_LIVE_VOICE: LiveVoice = "Aoede";
 export const LIVE_TOOL_NAMES = [
   "get_cockpit_briefing",
   "get_agent_workforce",
+  "get_brand_wiki",
   "dispatch_mission",
   "decide_mission",
   "dispatch_q_spec",
@@ -39,6 +40,7 @@ const optional = <T extends z.ZodType>(schema: T) =>
 export const liveToolArgs = {
   get_cockpit_briefing: z.object({ workspace_id: optional(workspaceId) }),
   get_agent_workforce: z.object({ workspace_id: optional(workspaceId) }),
+  get_brand_wiki: z.object({ workspace_id: workspaceId }),
   dispatch_mission: z.object({
     directive: z.string().trim().min(3).max(2000),
     workspace_id: optional(workspaceId),

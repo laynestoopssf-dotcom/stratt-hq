@@ -41,6 +41,8 @@ type DraftInput = {
   workspace: Tables<"workspaces">;
   supervisor: Tables<"agent_cards"> | null;
   directive: string;
+  /** The vault's brand wiki (brand_wikis), the source of truth for offers, voice, and specs. */
+  wiki: string;
   revision?: { draft: Draft; notes: string; violations: string[] };
 };
 
@@ -50,6 +52,7 @@ export async function generateDraft({
   workspace,
   supervisor,
   directive,
+  wiki,
   revision,
 }: DraftInput): Promise<GeminiResult<Draft>> {
   const { schema, jsonSchema } = draftSchemas(skill);
@@ -58,7 +61,14 @@ export async function generateDraft({
 ${supervisor?.description ?? ""}
 
 Execute the playbook below exactly and return only its output fields.
-
+${
+  wiki
+    ? `
+VENTURE BRAND WIKI (source of truth for brand names, offers, voice, specs, and compliance; never contradict it):
+${wiki}
+`
+    : ""
+}
 PLAYBOOK: ${skill.title}
 ${skill.body}
 

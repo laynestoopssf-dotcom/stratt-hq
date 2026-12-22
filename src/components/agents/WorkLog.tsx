@@ -15,6 +15,7 @@ const RUN_TYPE_COLORS: Record<RunType, string> = {
   critic: "#f59e0b",
   q_spec: "#10b981",
   live_voice: "#8b98b0",
+  image_generation: "#ec4899",
 };
 
 const stamp = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });

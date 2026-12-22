@@ -17,6 +17,7 @@ export type GeminiErrorCode =
   | "gemini_rate_limited"
   | "gemini_bad_output"
   | "gemini_live_unavailable"
+  | "gemini_billing_required"
   | "gemini_error";
 
 export class GeminiError extends Error {
@@ -67,7 +68,7 @@ export function isGeminiConfigured(): boolean {
   return Boolean(process.env.GEMINI_API_KEY);
 }
 
-function getClient(): GoogleGenAI {
+export function getClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new GeminiError("gemini_not_configured", "GEMINI_API_KEY is not set in .env.local.", 503);
@@ -135,9 +136,19 @@ export async function generateJson<T>({
   return { data: parsed.data, usage };
 }
 
+/** Free-tier keys get 402s or zero-limit free_tier quota errors for paid-only output such as images. */
+const BILLING_PATTERN = /billing|paid tier|requires? (a )?paid|prepa(y|id)|free_tier[\s\S]*limit:\s*0/i;
+
 export function toGeminiError(err: unknown, model: string): GeminiError {
   if (err instanceof GeminiError) return err;
   if (err instanceof ApiError) {
+    if (err.status === 402 || ([400, 403, 429].includes(err.status) && BILLING_PATTERN.test(err.message))) {
+      return new GeminiError(
+        "gemini_billing_required",
+        `This Gemini API key cannot use "${model}" without a paid (billing-enabled) tier.`,
+        402,
+      );
+    }
     if (err.status === 429) {
       return new GeminiError("gemini_rate_limited", "Gemini rate limit or quota reached. Try again shortly.", 429);
     }

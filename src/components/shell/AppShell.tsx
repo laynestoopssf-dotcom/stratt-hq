@@ -74,7 +74,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             )}
           </>
         )}
-        <main hidden={!isOwner} className="flex-1 px-3 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-4 sm:py-5 lg:px-6">
+        <main
+          hidden={!isOwner}
+          className="flex-1 px-3 pt-4 pb-[calc(4.75rem+env(safe-area-inset-bottom))] sm:px-4 sm:pt-5 md:pb-[max(1.25rem,env(safe-area-inset-bottom))] lg:px-6"
+        >
           {children}
         </main>
       </div>
