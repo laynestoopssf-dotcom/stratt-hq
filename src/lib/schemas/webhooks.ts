@@ -17,16 +17,73 @@ export const stripeMerchSchema = z.object({
   items: z.array(merchItemSchema).min(1).max(50),
 });
 
-export const CAL_EVENTS = ["BOOKING_CREATED", "BOOKING_RESCHEDULED", "BOOKING_NO_SHOW"] as const;
+const email = z.email().max(254).transform((value) => value.toLowerCase());
 
-/** centravity Cal.com booking lifecycle. */
-export const calBookingSchema = z.object({
-  event: z.enum(CAL_EVENTS),
-  attendee_name: name,
-  agency_name: name,
-  email: z.email().max(254).transform((email) => email.toLowerCase()),
-  scheduled_at: z.iso.datetime({ offset: true }),
+/** Make.com maps unmapped fields to "" or null; treat both as absent. */
+const optionalText = (max: number) =>
+  z.preprocess((value) => (value === "" || value === null ? undefined : value), z.string().trim().min(1).max(max).optional());
+
+export const CAL_EVENTS = [
+  "BOOKING_CREATED",
+  "BOOKING_RESCHEDULED",
+  "BOOKING_NO_SHOW",
+  "BOOKING_NO_SHOW_UPDATED",
+  "BOOKING_CANCELLED",
+] as const;
+export type CalEvent = (typeof CAL_EVENTS)[number];
+
+const BOOKED_EVENTS: readonly CalEvent[] = ["BOOKING_CREATED", "BOOKING_RESCHEDULED"];
+
+/** centravity Cal.com booking lifecycle, normalized by Make.com. */
+export const calBookingSchema = z
+  .object({
+    event: z.enum(CAL_EVENTS),
+    attendee_name: name,
+    agency_name: optionalText(120),
+    email,
+    scheduled_at: z.iso.datetime({ offset: true }).optional(),
+    booking_uid: optionalText(120),
+  })
+  .refine((booking) => !BOOKED_EVENTS.includes(booking.event) || booking.scheduled_at, {
+    message: "scheduled_at is required for BOOKING_CREATED / BOOKING_RESCHEDULED",
+    path: ["scheduled_at"],
+  });
+
+/** Native Cal.com webhook body (`triggerEvent` + `payload`), relayed untouched. */
+export const calNativeSchema = z.object({
+  triggerEvent: z.enum(CAL_EVENTS),
+  payload: z.looseObject({
+    uid: optionalText(120),
+    bookingUid: optionalText(120),
+    startTime: z.iso.datetime({ offset: true }).optional(),
+    responses: z.record(z.string(), z.unknown()).optional(),
+    attendees: z
+      .array(z.looseObject({ email: z.string().optional(), name: z.string().optional(), noShow: z.boolean().optional() }))
+      .optional(),
+  }),
 });
+
+/** centravity scraped / qualified agency lead (Make.com or the in-app simulator). */
+export const leadSchema = z.object({
+  agency_name: name,
+  contact_name: name,
+  contact_email: email,
+  website_url: z.preprocess(
+    (value) => (value === "" || value === null ? undefined : value),
+    z.url({ protocol: /^https?$/ }).max(300).optional(),
+  ),
+  city: optionalText(80),
+  state: optionalText(40),
+  pain_signal: optionalText(500),
+  source: optionalText(80),
+  auto_draft: z.boolean().default(true),
+});
+
+export const MAX_LEADS_PER_CALL = 10;
+
+export const leadIngestSchema = z
+  .union([z.object({ leads: z.array(leadSchema).min(1).max(MAX_LEADS_PER_CALL) }), leadSchema])
+  .transform((body) => ("leads" in body ? body.leads : [body]));
 
 export const CONTACT_CHANNELS = ["phone", "text", "email", "in_person", "social_dm"] as const;
 
@@ -56,5 +113,7 @@ export const blueberryOptinSchema = z
 
 export type StripeMerchPayload = z.input<typeof stripeMerchSchema>;
 export type CalBookingPayload = z.input<typeof calBookingSchema>;
+export type LeadPayload = z.input<typeof leadSchema>;
+export type Lead = z.output<typeof leadSchema>;
 export type PartnerIntakePayload = z.input<typeof partnerIntakeSchema>;
 export type BlueberryOptinPayload = z.input<typeof blueberryOptinSchema>;

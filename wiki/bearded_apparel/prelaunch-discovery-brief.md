@@ -30,7 +30,7 @@ Low-cost tests with a budget cap, success metric, and kill criteria, for example
 Warm, confident, a little funny, never macho. Acceptance over perfection: "Show up as you are."
 
 ## Compliance wall
-- **Zero insurance cross-marketing:** never mention insurance, The Bearded Agent, Stoops Spokane, or Centravity.
+- **Zero insurance cross-marketing:** never mention insurance, The Bearded Agent, Stoops Insurance, or Centravity.
 - Never claim a store, orders, customers, sales, or reviews exist.
 - Grooming copy stays cosmetic: no medical, hair-growth, or "clinically proven" claims.
 - No personal data about individuals; competitors are referenced only by public, brand-level information.

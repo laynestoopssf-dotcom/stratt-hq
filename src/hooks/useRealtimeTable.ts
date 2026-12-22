@@ -16,7 +16,8 @@ export type LiveTable =
   | "brand_wikis"
   | "kdp_royalty_entries"
   | "kdp_book_projects"
-  | "kdp_book_plates";
+  | "kdp_book_plates"
+  | "outreach_emails";
 
 type Options<T extends LiveTable> = {
   orderBy: keyof Tables<T> & string;

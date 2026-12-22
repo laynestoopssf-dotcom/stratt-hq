@@ -1,8 +1,8 @@
 ---
-title: The Bearded Agent - Public Brand & Air-Gap Wall
+title: Stoops Insurance - The Bearded Agent Public Brand & Air-Gap Wall
 ---
 
-# The Bearded Agent (Stoops Spokane)
+# The Bearded Agent (Stoops Insurance)
 
 **What this vault is:** the *public, community-facing* local brand of a Spokane insurance agent, plus warm partner relationships. It is top-of-funnel only. All actual insurance work happens outside STRATT HQ in licensed, carrier-approved systems.
 

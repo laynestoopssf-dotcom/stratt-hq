@@ -28,7 +28,7 @@ B2B SaaS for **insurance agency owners** who want their team's production visibl
 Operator to operator. Confident, specific, numbers-first, zero hype. Short sentences. Talk about pacing, visibility, and coaching rhythms - not "disruption".
 
 ## Compliance wall (OBA)
-- Centravity is a **standalone LLC**, separate from any insurance practice. Never reference The Bearded Agent, Stoops Spokane, or the founder's agency work.
+- Centravity is a **standalone LLC**, separate from any insurance practice. Never reference The Bearded Agent, Stoops Insurance, or the founder's agency work.
 - **Zero carrier endorsement claims.** Never imply a carrier built, approved, partners with, or recommends Centravity. Carrier names may appear only as neutral integration facts once integrations exist.
 - **Zero agency policyholder data.** The product works on producer activity and agency-entered production totals. Never ask for, import, or display policyholder names, policy numbers, premiums tied to individuals, or claims data.
 - No guarantees of revenue or commission outcomes.

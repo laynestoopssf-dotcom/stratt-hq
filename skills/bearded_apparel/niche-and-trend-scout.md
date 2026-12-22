@@ -63,7 +63,7 @@ Bearded Apparel does **not** exist yet as a store or brand. The Scout's job is t
 
 ## Compliance wall
 - Pre-launch truth: never claim there is a store, orders, customers, reviews, sales, or inventory.
-- Retail and self-care only. Zero insurance language and no link to The Bearded Agent, Stoops Spokane, or Centravity.
+- Retail and self-care only. Zero insurance language and no link to The Bearded Agent, Stoops Insurance, or Centravity.
 - Grooming copy stays cosmetic: no medical or hair-growth claims.
 - No personal data about individuals; competitors are referenced only by public brand-level information.
 

@@ -48,7 +48,7 @@ output_fields:
     description: A short, warm check-in message to a referral partner that offers value and invites a coffee, with no product pitch.
 ---
 
-# Local Video + Partner Hook (Stoops Spokane / The Bearded Agent)
+# Local Video + Partner Hook (Stoops Insurance / The Bearded Agent)
 
 ## Mission
 Grow local trust for *The Bearded Agent* as a Spokane community voice, and keep realtor and lender referral partners warm. This is top-of-funnel brand and relationship work only.

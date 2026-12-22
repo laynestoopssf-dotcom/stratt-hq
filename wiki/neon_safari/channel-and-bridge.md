@@ -22,7 +22,7 @@ title: NEON SAFARI TV - Channel & Bridge
 - Family-safe CTA at the end or in the pinned comment: "Color this friend! Free coloring pages for your kids - link in bio."
 - The link goes to Little Blueberry's **QR bonus coloring pack** page, where a *parent* opts in by email.
 - Never target or collect anything from children; CTAs speak to parents and grown-ups.
-- Never reference insurance, Centravity, Stoops Spokane, or Bearded Apparel.
+- Never reference insurance, Centravity, Stoops Insurance, or Bearded Apparel.
 
 ## KPIs
 Shorts velocity (drafted -> rendered -> published per week), average view duration, loop rate, and bridge clicks to the bonus pack.

@@ -109,16 +109,17 @@ export async function queueTaskOnce(
     draft_payload: Record<string, Json>;
     status: "researching" | "qc_review";
     critic_notes: string;
+    deal_id?: string;
   },
-): Promise<{ id: string; created: boolean }> {
+): Promise<{ id: string; created: boolean; status: Enums<"task_status"> }> {
   const { data: existing } = await admin
     .from("task_queue")
-    .select("id")
+    .select("id, status")
     .eq("workspace_id", task.workspace_id)
     .eq("draft_payload->>event_key", task.event_key)
     .limit(1)
     .maybeSingle();
-  if (existing) return { id: existing.id, created: false };
+  if (existing) return { id: existing.id, created: false, status: existing.status };
 
   const { data, error } = await admin
     .from("task_queue")
@@ -130,11 +131,12 @@ export async function queueTaskOnce(
       draft_payload: { event_key: task.event_key, ...task.draft_payload },
       status: task.status,
       critic_notes: task.critic_notes,
+      deal_id: task.deal_id ?? null,
     })
-    .select("id")
+    .select("id, status")
     .single();
   if (error) throw new StrattError("task_insert_failed", error.message, 500);
-  return { id: data.id, created: true };
+  return { id: data.id, created: true, status: data.status };
 }
 
 export function trackStages(workspaceId: Workspace, track: string): readonly string[] {

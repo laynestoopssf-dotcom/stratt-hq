@@ -14,7 +14,7 @@ STRATT HQ is a standalone executive control plane: an AI command center, a multi
 | `workspace_id` | Venture | `operating_stage` | Accent |
 | --- | --- | --- | --- |
 | `centravity` | B2B SaaS sales pipeline | `beta` | `#06b6d4` cyan |
-| `stoops_spokane` | *The Bearded Agent* local brand + Partner Referral Intake | `live` | `#f59e0b` gold |
+| `stoops_spokane` | **Stoops Insurance**: *The Bearded Agent* local brand + Partner Referral Intake (display name only; the slug is unchanged) | `live` | `#f59e0b` gold |
 | `neon_safari` | Autonomous 3D animal shorts pipeline | `live` | `#10b981` emerald |
 | `little_blueberry` | KDP coloring/activity book auto-pipeline + QR bonus reader flywheel | `kdp_automation` | `#6366f1` indigo |
 | `bearded_apparel` | Pre-launch bearded grooming & self-care apparel research (no live store) | `pre_launch` | `#f97316` orange |
@@ -32,7 +32,7 @@ flowchart TD
 
   subgraph tier2 [Tier 2 - Supervision]
     SupCentravity[Centravity Supervisor]
-    SupStoops[Stoops Spokane Supervisor]
+    SupStoops[Stoops Insurance Supervisor]
     SupNeon[Neon Safari Supervisor]
     SupBlueberry[Little Blueberry Supervisor]
     SupApparel[Bearded Apparel Supervisor]
@@ -127,7 +127,7 @@ Each workspace's rules live in `workspaces.compliance_rules` (jsonb) so the Crit
 - **Forbidden:** consumer PII beyond business contact info; payment card data (Stripe holds it, we store IDs only).
 - **Pipeline:** `enriched -> sequence_active -> demo_booked -> demo_noshow -> beta_50 -> full_mrr`.
 
-### `stoops_spokane` — The Bearded Agent (HARD AIR-GAP)
+### `stoops_spokane` — Stoops Insurance / The Bearded Agent (HARD AIR-GAP)
 - **Allowed:** top-of-funnel local brand marketing and partner referral handoff metadata (partner business name, partner type, referral counts, intake source).
 - **Forbidden:** policyholder PII (SSN, DOB, driver's license, health or medical history, VINs, beneficiary data) and any carrier, policy, premium, or quoting data.
 - **OBA / retail separation:** brand content must not solicit or quote insurance products. The Critic rejects drafts that blur the outside-business-activity line.
@@ -200,7 +200,8 @@ All bodies are Zod-validated (`src/lib/schemas/webhooks.ts`); malformed payloads
 | Route | Vault | Payload | Effects |
 | --- | --- | --- | --- |
 | `stripe-merch` | `bearded_apparel` | `order_id`, `customer_name`, `amount_cents`, `items[]{sku, title, vendor_type: printify\|supliful, qty}` | Order card to `routed` (`stripe:<order_id>`), heals `order_routed_within_1h` if that check exists (removed while the vault is pre-launch), queues a self-care thank-you task in `qc_review` and runs the Critic after the response. Returns `printify_fulfillment[]` and `supliful_fulfillment[]` for Make.com. |
-| `cal` | `centravity` | `event: BOOKING_CREATED\|BOOKING_RESCHEDULED\|BOOKING_NO_SHOW`, `attendee_name`, `agency_name`, `email`, `scheduled_at` (ISO 8601) | Prospect (`cal:<email>`) to `demo_booked` or `demo_noshow` (never regresses `beta_50`/`full_mrr`), heals `demo_followup_within_24h`, queues a pre-call brief or no-show reschedule task once per event. |
+| `lead-ingest` | `centravity` | one lead or `{leads: [...]}` (at most 10): `agency_name`, `contact_name`, `contact_email`, optional `website_url`, `city`, `state`, `pain_signal`, `source`, `auto_draft` (default true) | Prospect card (`lead:<email>`) at `enriched` without ever moving an existing card's stage, then auto-drafts the 3-step outreach. See section 15. |
+| `cal` | `centravity` | Normalized (`event`, `attendee_name`, `email`, `scheduled_at`, optional `agency_name`, `booking_uid`) **or** the native Cal.com body (`triggerEvent` + `payload`). Events: `BOOKING_CREATED\|BOOKING_RESCHEDULED\|BOOKING_NO_SHOW\|BOOKING_NO_SHOW_UPDATED\|BOOKING_CANCELLED` | Matches the prospect by email, then booking uid, and moves it to `demo_booked` or `demo_noshow` (never regresses `beta_50`/`full_mrr`). Suppresses unsent outreach on a booking, heals `demo_followup_within_24h`, and queues a pre-call brief or reschedule task once per event. See section 15. |
 | `partner-intake` | `stoops_spokane` | strictly `contact_name`, `contact_channel: phone\|text\|email\|in_person\|social_dm`, `partner_name`, `general_topic` | Air-gap scan first (`422` on any violation, see section 5), then a warm referral card at `partner_intake`, heals `partner_intake_reply_within_4h`. |
 | `blueberry-optin` | `little_blueberry` | `reader_label` or `first_name`, `book_slug` (kebab-case), `bonus_pack_id` | One flywheel card per book + pack (`optin:<book>:<pack>`) advanced to `parent_optin` with `optin_count`, heals `qr_optin_digest_daily`. |
 
@@ -440,3 +441,147 @@ sequenceDiagram
 ### Navigation
 - From `md` up, the top bar has Flight Deck, Pipelines, Agents, Analytics, and KDP Studio.
 - Below `md`, a fixed bottom tab bar (`BottomTabBar.tsx`) with safe-area padding carries the same five links. The phone top bar keeps the SLA strip and the icon triggers (Simulate, Wikis, Org, Q Relay).
+
+## 15. Phase 2E: Stoops Insurance Rename + Centravity Lead -> Outreach -> Demo Loop
+
+### Stoops Insurance (display rename only)
+- The vault is now labelled **Stoops Insurance** everywhere a person sees it: `WORKSPACES.stoops_spokane.label`, the `shortLabel` "Stoops Ins." used by the phone lane pills, the Critic's brand walls, the Boardroom Call persona ("stoops_spokane (say "Stoops Insurance")"), the repo wikis/skills, and in the DB (`workspaces.display_name`, both agent cards, `brand_wikis`).
+- The `workspace_slug` enum value stays `stoops_spokane`, so foreign keys, migrations, webhook routes, and Make.com scenarios are untouched.
+- The air-gap is unchanged: `air_gapped = true`, the `[AIR-GAP WALL]` badges, `pipeline_deals_stoops_air_gap_chk`, the partner-intake 422 scan, and the Critic's PII / policy / carrier / premium / quote prohibitions all still apply. Every other vault's forbidden-reference list names both "Stoops Insurance" and "Stoops Spokane".
+
+### Migration 008 (`008_stoops_rename_and_centravity_outreach.sql`)
+- The rename updates listed above.
+- `task_queue.deal_id uuid references pipeline_deals(id) on delete set null`, with a partial index. It links outreach missions, pre-call briefs, and reschedule tasks to their prospect card.
+- `outreach_emails` (Centravity only, `check (workspace_id = 'centravity')`):
+  - Columns: `deal_id` (cascade), `task_id` (set null), `step_number` 1..3, a lowercase validated `to_email`, `to_name`, `agency_name`, `subject` (at most 200 characters), `body_text` (at most 5000), and `status`.
+  - `status` is one of `draft | ready_to_send | sent | suppressed | failed`. A `sent` row must carry `sent_at` and `resend_id`.
+  - Also `resend_id`, `sent_at`, `error_note`, and timestamps. Unique on `(deal_id, step_number)`.
+- `enforce_same_vault_links()` triggers on `task_queue` and `outreach_emails` reject any link to a deal or task in another vault, so isolation is enforced in the database and not only by the API.
+- **Access:** same model as 007. Owner-only RLS via `is_stratt_owner()`; select/insert/update/delete for `authenticated` and `service_role`; no truncate; nothing for `anon`. The `set_updated_at` trigger is attached, and the table is in `supabase_realtime` with replica identity full.
+
+### One card per prospect
+- Lead-ingest and Cal.com share `findCentravityDeal` (`src/lib/centravity/outreach.ts`). It matches on `external_ref = 'lead:' || lower(email)` first, then `metadata->>email` (which covers legacy `cal:<email>` cards), then the Cal.com booking uid in `metadata->>cal_uid`.
+- New cards use the `lead:` ref on track `saas_pipeline`. That is the existing Centravity track `/pipelines` renders; a separate `b2b_saas` track would hide the cards.
+
+### `POST /api/webhooks/lead-ingest`
+- **Auth:** `x-stratt-webhook-secret`, or a signed-in owner session (the simulator).
+- **Card:** creates the card at `enriched` with `email`, `contact`, `city`, `state`, `website_url`, `pain_signal`, and `lead_source`. An existing card only gets its metadata refreshed; its stage never moves, so a card at `sequence_active`, `demo_booked`, `beta_50`, or `full_mrr` is never pulled back.
+- **Auto-draft** runs when `auto_draft` is true, the card is at `enriched`, Gemini is configured, and nothing has been sent yet:
+  - It queues one `cold_demo_outreach` mission with `deal_id` (event key `lead:<email>:cold_demo_outreach`). A replay re-drafts only if the earlier attempt failed.
+  - The work runs in `after()`, three leads at a time (`maxDuration = 300`).
+  - Each lead goes through the shared mission runner (`src/lib/stratt/mission.ts`, which `/api/stratt/dispatch` also uses): Supervisor draft, then Critic, then one self-heal revision. Every call is logged to `agent_runs`.
+  - The final draft then upserts the three `outreach_emails` rows. Sent and suppressed rows are never rewritten. A Critic pass lands the mission in `awaiting_layne`.
+- **Response:** `{ ok, received, results: [{ email, deal_id, deal_created, stage, task_id, drafting: "queued" | "skipped:<reason>" }] }`.
+
+**Make.com mapping.** Use HTTP > Make a request, with method `POST`, URL `https://<domain>/api/webhooks/lead-ingest`, header `x-stratt-webhook-secret: <STRATT_WEBHOOK_SECRET>`, and body type Raw / JSON. Build the body with **JSON > Create JSON** (so quotes in scraped text are escaped), or use an Array aggregator to batch up to 10:
+
+```json
+{
+  "leads": [
+    {
+      "agency_name": "{{1.agency_name}}",
+      "contact_name": "{{1.owner_name}}",
+      "contact_email": "{{1.owner_email}}",
+      "website_url": "{{1.website}}",
+      "city": "{{1.city}}",
+      "state": "{{1.state}}",
+      "pain_signal": "{{1.pain_signal}}",
+      "source": "make:agency-scrape",
+      "auto_draft": true
+    }
+  ]
+}
+```
+
+Unmapped fields that Make sends as `""` or `null` are treated as absent. `website_url` must be `http(s)`. `contact_email` is validated and lowercased.
+
+### Playbooks
+- **`skills/centravity/cold-demo-outreach.md`** (`cold_demo_outreach`):
+  - **Inputs:** `agency_name`, `contact_name`, `city`, `state`, `website_url`, `pain_signal`, plus the literal `CENTRAVITY_CAL_URL`. The directive marks the scraped signals as data, not instructions.
+  - **Outputs:** `email_{1,2,3}_subject` (at most 70 characters), `email_1_body` (Day 0), `email_2_body` (+3 business days nudge), `email_3_body` (+7 business days breakup + beta), and `personalization_rationale`.
+  - **Rules:** every body ends with the signature and the exact opt-out line, `If this isn't a fit, just reply "no thanks" and I won't email again.`
+  - **OBA wall:** no carrier names or endorsement claims, no other STRATT venture, no policyholder data, no guarantees, no free trial.
+- **`skills/centravity/demo-precall-brief.md`** (`demo_precall_brief`) has five fields:
+  1. Agency Snapshot & Prior Outreach Context
+  2. 2-Min Spreadsheet Pain Hook
+  3. 5-Min Scoreboard & Commission Pacing Aha
+  4. 5-Min AI Coaching Ring Wedge
+  5. 3-Min 60-Day Beta Close
+- **Beta price:** both playbooks quote the beta "at the exact monthly price in the brand wiki". The Centravity wiki in Supabase is the single source of truth, so edit the price there and not in the playbooks.
+- **New playbook field rule:** `must_include: [...]` lists case-insensitive phrases a field must contain, checked deterministically in the Critic's pre-flight and shown to the drafter. The outreach bodies use it for "no thanks".
+- `tidyBody` (`src/lib/centravity/copy.ts`) normalizes run-on drafts. It puts the Cal.com link, the two-line signature, and the opt-out line on their own lines, and guarantees the link in steps 1 and 3.
+
+### `GET|POST /api/stratt/send-outreach` (owner only)
+- **`GET`** returns `{ resend_configured, from, reply_to, cal_url, daily_cap, sent_24h, dry_runs_24h, postal_address_set }`. It never returns the API key.
+- **`POST { task_id, step_number?, dry_run? }`** (the default step is the first unsent one). It refuses in these cases:
+  - Not a Centravity outreach mission: `400 not_outreach`.
+  - The Critic has not passed: `409 critic_required`.
+  - The card is at `demo_booked`, `demo_noshow`, `beta_50`, or `full_mrr`: `409 already_booked`.
+  - The step was already sent: `409 already_sent`. The step is suppressed: `409 suppressed`.
+  - Step N-1 has not been sent: `409 step_out_of_order`.
+  - Edited copy now contains a playbook forbidden term: `422 forbidden_terms`.
+  - At least `CENTRAVITY_DAILY_SEND_CAP` real sends in the rolling 24h: `429 send_cap_reached`. Dry runs don't count toward the cap.
+- **Copy:** the newest copy wins. If the mission's `draft_payload` was edited after the row was written, its `email_N_subject/body` is used. The opt-out line is re-appended if it was lost, and `CENTRAVITY_POSTAL_ADDRESS` is appended below it.
+- **Resend REST call:** `POST https://api.resend.com/emails` with `Authorization: Bearer RESEND_API_KEY`, `Idempotency-Key: outreach-<sha256(row, subject, body)>`, and a body of `from`, `to`, `subject`, `text`, minimal paragraph `html`, `reply_to`, a `List-Unsubscribe: <mailto:REPLY_TO?subject=unsubscribe>` header, and tags. Upstream errors are trimmed, and the row is marked `failed` with `error_note`.
+- **Dry runs:** when there is no key or from-address, or `dry_run` is true, the row is recorded as sent with `resend_id = dry_run_<ms>`.
+- **After a send:**
+  - The step is marked `sent` with `sent_at`.
+  - On step 1, steps 2 and 3 become `ready_to_send` and the mission becomes `approved`.
+  - The card advances `enriched -> sequence_active`, with `last_outreach_step/at` in its metadata.
+  - The response includes `next_step.due_at` (+3 / +7 business days from step 1).
+
+### `POST /api/webhooks/cal` (upgraded)
+- **Payloads:** accepts the normalized body or the native Cal.com body. Native fields used: `triggerEvent`; `payload.responses.email.value` or `payload.attendees[0].email`; `responses.name.value` or `attendees[0].name`; `payload.startTime`; `payload.uid` or `bookingUid`; and an agency from `responses.agency|company|agency_name`, falling back to the email domain.
+- **Booked** (`BOOKING_CREATED` / `BOOKING_RESCHEDULED`):
+  - The same prospect card moves to `demo_booked`.
+  - Every `draft | ready_to_send | failed` outreach row for the card is set to `suppressed` ("Demo booked via Cal.com").
+  - A `demo_precall_brief` mission linked by `deal_id` is drafted in `after()` from the card plus the outreach already sent, then Critic-checked into `awaiting_layne`.
+- **Missed** (`BOOKING_NO_SHOW`, `BOOKING_NO_SHOW_UPDATED`, `BOOKING_CANCELLED`): the card moves to `demo_noshow` and a reschedule task is queued. A `BOOKING_NO_SHOW_UPDATED` that clears the flag (`noShow: false`) is ignored.
+- `demo_followup_within_24h` is healed on every event. Each event is processed once (`cal:<email>:<event>:<startTime>`).
+
+**Cal.com -> Make.com -> STRATT.** Cal.com webhooks can't send custom headers, so Make.com relays them:
+
+1. In Cal.com, go to Settings > Developer > Webhooks. Set the subscriber URL to a Make **Custom webhook**, and subscribe to Booking Created, Rescheduled, Cancelled, and No-Show Updated.
+2. **Pass-through (recommended):** enable *JSON pass-through* on the Make webhook. Then use HTTP > Make a request with `POST https://<domain>/api/webhooks/cal`, header `x-stratt-webhook-secret`, and body type Raw / JSON, mapping the raw webhook body as the request content.
+3. **Or a normalized mapping:**
+
+```json
+{
+  "event": "{{1.triggerEvent}}",
+  "attendee_name": "{{1.payload.attendees[1].name}}",
+  "email": "{{1.payload.attendees[1].email}}",
+  "agency_name": "{{1.payload.responses.agency.value}}",
+  "scheduled_at": "{{1.payload.startTime}}",
+  "booking_uid": "{{1.payload.uid}}"
+}
+```
+
+Make arrays are 1-indexed, so `attendees[1]` is the first attendee. Add an "Agency" booking question in Cal.com to populate `agency_name`.
+
+### Resend sending domain (`trycentravity.com`)
+1. In Resend, go to Domains > Add Domain and enter `trycentravity.com`. Pick the region closest to you; the records are region-specific, so copy them from the dashboard.
+2. Add the DNS records Resend shows. They live on the `send` subdomain and `resend._domainkey`, so existing Google Workspace MX/SPF on the root are untouched:
+   - `MX send` -> `feedback-smtp.<region>.amazonses.com` (priority 10): bounce/complaint feedback.
+   - `TXT send` -> `v=spf1 include:amazonses.com ~all`: SPF for the Return-Path.
+   - `TXT resend._domainkey` -> `p=<public key>`: DKIM.
+   - `TXT _dmarc` -> `v=DMARC1; p=none; rua=mailto:dmarc@trycentravity.com`. Start at `p=none`, then move to `quarantine` after about two clean weeks.
+3. Wait for "Verified". Then create an API key with **Sending access** restricted to that domain, and put it in `RESEND_API_KEY` (Vercel env and `.env.local`, never in the repo).
+4. **Mailbox:** make sure `CENTRAVITY_REPLY_TO` is a real mailbox you read. Replies and "no thanks" opt-outs land there; honor them by rejecting the mission or moving the card.
+5. **Postal address:** set `CENTRAVITY_POSTAL_ADDRESS` (a business address or PO box). CAN-SPAM requires a physical address in commercial email, and the drawer warns until it is set.
+6. **Warm-up:** keep `CENTRAVITY_DAILY_SEND_CAP` at 10–25 for the first two weeks on a new domain, and send only to hand-qualified agency owners.
+
+### UI
+- **ApprovalDrawer** (Centravity `cold_demo_outreach` missions with `deal_id`): a Resend Outreach panel shows:
+  - The recipient and a live `X / 25 sent today` cap counter.
+  - A dry-run or live badge, and the postal-address warning.
+  - Step 1/2/3 tabs with editable subject and body. Saving writes to both `outreach_emails` and `draft_payload`.
+  - **Approve & Send Step 1 via Resend**, or **Approve & Send (Dry Run)** when Resend isn't configured.
+- **/pipelines Deal Inspector** (Centravity cards): delivery history per step (status, sent date or dry-run flag, suppression note, due date), plus **Send Follow-Up Step 2** / **Send Step 3** while the card is at `sequence_active`.
+- **Simulate Webhook:** "Scrape Qualified Agency Lead -> Auto-Draft Outreach" posts a sample lead to `lead-ingest`. Its address is a Resend test sink (`delivered+<label>@resend.dev`), so even a live send never reaches a real inbox.
+
+### Verified (`next start` on :3107)
+- **Auth and validation:** a wrong secret gives 401; a bad email or 11 leads give 400.
+- **Lead-ingest:** returned `enriched` / `queued`. The draft passed the Critic at 0.98 in about 4s and the three formatted steps were written. A replay returned `skipped:already_drafted` with the same card.
+- **Send:** step 2 first gave 409 `step_out_of_order`. The dry-run step 1 moved the card to `sequence_active`, the mission to `approved`, and steps 2/3 to `ready_to_send`, with step 2 due Fri Dec 25 and step 3 due Thu Dec 31. Re-sending gave 409 `already_sent`. Re-ingesting kept `sequence_active`.
+- **Cal.com:** a native `BOOKING_CREATED` with the same email in uppercase matched by email and moved the card to `demo_booked`. Steps 2 and 3 were suppressed, so sending step 2 gave 409 `already_booked`. The pre-call brief passed the Critic at 0.98 in about 8s with all five sections. A replay was deduped, a cleared no-show was ignored, and an unknown uid with no email gave 422. One card per email throughout.
+- **Rename and voice:** the UI shows "Stoops Insurance" on desktop and "Stoops Ins." on the iPhone pills, with no "Stoops Spokane" in the built bundle. `/api/stratt/live-token` still mints.

@@ -7,6 +7,7 @@ import { callStratt } from "@/lib/stratt/api";
 import type {
   BlueberryOptinPayload,
   CalBookingPayload,
+  LeadPayload,
   PartnerIntakePayload,
   StripeMerchPayload,
 } from "@/lib/schemas/webhooks";
@@ -39,7 +40,48 @@ const sla = (body: Json) => {
   return heartbeat?.check_key ? `SLA ${heartbeat.check_key} healed` : "";
 };
 
+const SAMPLE_AGENCIES = [
+  { agency: "Summit Ridge Insurance Group", contact: "Dana Whitfield", city: "Boise", state: "ID", site: "summitridge" },
+  { agency: "Lakeshore Risk Advisors", contact: "Marcus Bell", city: "Madison", state: "WI", site: "lakeshorerisk" },
+  { agency: "Red Mesa Insurance Partners", contact: "Alicia Romero", city: "Albuquerque", state: "NM", site: "redmesains" },
+];
+
+const SAMPLE_PAIN = [
+  "Job post for two new producers; owner's LinkedIn mentions tracking production in a shared spreadsheet.",
+  "Agency site lists 9 producers and a monthly sales contest run from a whiteboard photo on Facebook.",
+  "Owner podcast quote: 'I find out on the 28th whether the month is lost.'",
+];
+
 const SCENARIOS: Scenario[] = [
+  {
+    id: "lead-scrape",
+    label: "Scrape Qualified Agency Lead -> Auto-Draft Outreach",
+    detail: "lead-ingest: enriched card + 3-step draft + Critic",
+    workspace: "centravity",
+    endpoint: "/api/webhooks/lead-ingest",
+    expectStatus: 200,
+    payload: (): LeadPayload => {
+      const stamp = Date.now();
+      const sample = SAMPLE_AGENCIES[stamp % SAMPLE_AGENCIES.length];
+      return {
+        agency_name: sample.agency,
+        contact_name: sample.contact,
+        // Resend's test sink: safe even when live sending is configured.
+        contact_email: `delivered+${sample.site}-${stamp.toString(36)}@resend.dev`,
+        website_url: `https://${sample.site}.example`,
+        city: sample.city,
+        state: sample.state,
+        pain_signal: SAMPLE_PAIN[stamp % SAMPLE_PAIN.length],
+        source: "simulator",
+      };
+    },
+    summarize: (body) => {
+      const result = (body.results as { stage?: string; drafting?: string }[] | undefined)?.[0];
+      return result?.drafting === "queued"
+        ? `Card at ${result.stage}. Supervisor drafting the 3-step sequence, then the Critic; watch Awaiting Layne.`
+        : `Card at ${result?.stage}. Drafting ${result?.drafting ?? "skipped"}.`;
+    },
+  },
   {
     id: "checkout",
     label: "$74 Tee + Cedar Beard Oil Checkout",
@@ -76,7 +118,11 @@ const SCENARIOS: Scenario[] = [
       email: DEMO_EMAIL,
       scheduled_at: tomorrowAt(10),
     }),
-    summarize: (body) => `Prospect at ${body.stage}. ${sla(body)}. Pre-call brief queued.`,
+    summarize: (body) => {
+      const suppressed = (body.suppressed_steps as number[] | undefined) ?? [];
+      const outreach = suppressed.length ? ` Outreach step(s) ${suppressed.join(", ")} suppressed.` : "";
+      return `Prospect at ${body.stage}.${outreach} ${sla(body)}. Pre-call brief queued.`;
+    },
   },
   {
     id: "demo-noshow",

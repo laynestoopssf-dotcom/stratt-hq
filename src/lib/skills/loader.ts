@@ -13,6 +13,8 @@ const outputFieldSchema = z.object({
   max_items: z.number().int().positive().optional(),
   /** Per-string limit (each item for string[]), enforced by the Critic's pre-flight. */
   max_chars: z.number().int().positive().optional(),
+  /** Literal phrases (case-insensitive) the field must contain, enforced by the Critic's pre-flight. */
+  must_include: z.array(z.string().min(1)).optional(),
 });
 
 const frontmatterSchema = z.object({

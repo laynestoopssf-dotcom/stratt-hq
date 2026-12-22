@@ -36,7 +36,7 @@ const VERDICT_JSON_SCHEMA = {
 };
 
 const BRAND_WALLS = `STRATT runs strictly separated ventures. Cross-brand bleed is an outside-business-activity (OBA) violation:
-- Stoops Spokane / The Bearded Agent: a licensed insurance agent's PUBLIC community brand. Top-of-funnel and partner handoff only. Never product solicitation, quotes, premiums, coverage, underwriting promises, or any personal data.
+- Stoops Insurance / The Bearded Agent: a licensed insurance agent's PUBLIC community brand. Top-of-funnel and partner handoff only. Never product solicitation, quotes, premiums, coverage, underwriting promises, or any personal data.
 - Centravity: independent B2B SaaS for agency owners. Must never imply carrier endorsement or reference the agent's insurance practice.
 - Bearded Apparel: lifestyle retail (apparel + cosmetic grooming), currently PRE-LAUNCH: no store, orders, customers, reviews, or sales exist yet, so any claim that they do is a violation, and market numbers must be framed as estimates. Zero insurance language and no reference to The Bearded Agent or Centravity.
 - Neon Safari and Little Blueberry: family content and books. Only Neon Safari -> Little Blueberry bridging is allowed. Little Blueberry KDP packs must respect Amazon metadata limits and disclose AI-generated artwork; Layne approves artwork and performs the final KDP upload himself.`;
@@ -60,6 +60,11 @@ function escapeRegex(term: string) {
   return term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/** Whole-word, case-insensitive playbook term matches. */
+export function findForbiddenTerms(corpus: string, terms: readonly string[]) {
+  return terms.filter((term) => new RegExp(`(^|\\W)${escapeRegex(term)}(?=\\W|$)`, "i").test(corpus));
+}
+
 function deterministicChecks(
   task: Tables<"task_queue">,
   workspace: Tables<"workspaces">,
@@ -69,10 +74,8 @@ function deterministicChecks(
   const { keys, strings } = collectText(task.draft_payload);
   const corpus = [task.title, ...strings].join("\n");
 
-  for (const term of skill?.forbidden_terms ?? []) {
-    if (new RegExp(`(^|\\W)${escapeRegex(term)}(?=\\W|$)`, "i").test(corpus)) {
-      violations.push(`Forbidden term used: "${term}"`);
-    }
+  for (const term of findForbiddenTerms(corpus, skill?.forbidden_terms ?? [])) {
+    violations.push(`Forbidden term used: "${term}"`);
   }
 
   if (workspace.air_gapped) {
@@ -95,6 +98,13 @@ function deterministicChecks(
       if (field.type === "string") {
         if (typeof value !== "string" || !value.trim()) violations.push(`Incomplete: "${field.name}" is missing or empty`);
         else if (tooLong(value)) violations.push(`Limit: "${field.name}" exceeds ${field.max_chars} characters (${value.length})`);
+        if (typeof value === "string") {
+          for (const phrase of field.must_include ?? []) {
+            if (!value.toLowerCase().includes(phrase.toLowerCase())) {
+              violations.push(`Required: "${field.name}" must contain "${phrase}"`);
+            }
+          }
+        }
       } else if (!Array.isArray(value) || value.length === 0) {
         violations.push(`Incomplete: "${field.name}" is missing or empty`);
       } else {

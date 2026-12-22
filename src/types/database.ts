@@ -444,6 +444,79 @@ export type Database = {
           },
         ]
       }
+      outreach_emails: {
+        Row: {
+          agency_name: string | null
+          body_text: string
+          created_at: string
+          deal_id: string
+          error_note: string | null
+          id: string
+          resend_id: string | null
+          sent_at: string | null
+          status: string
+          step_number: number
+          subject: string
+          task_id: string | null
+          to_email: string
+          to_name: string | null
+          updated_at: string
+          workspace_id: Database["public"]["Enums"]["workspace_slug"]
+        }
+        ComputedFields: never
+        Insert: {
+          agency_name?: string | null
+          body_text: string
+          created_at?: string
+          deal_id: string
+          error_note?: string | null
+          id?: string
+          resend_id?: string | null
+          sent_at?: string | null
+          status?: string
+          step_number: number
+          subject: string
+          task_id?: string | null
+          to_email: string
+          to_name?: string | null
+          updated_at?: string
+          workspace_id?: Database["public"]["Enums"]["workspace_slug"]
+        }
+        Update: {
+          agency_name?: string | null
+          body_text?: string
+          created_at?: string
+          deal_id?: string
+          error_note?: string | null
+          id?: string
+          resend_id?: string | null
+          sent_at?: string | null
+          status?: string
+          step_number?: number
+          subject?: string
+          task_id?: string | null
+          to_email?: string
+          to_name?: string | null
+          updated_at?: string
+          workspace_id?: Database["public"]["Enums"]["workspace_slug"]
+        }
+        Relationships: [
+          {
+            foreignKeyName: "outreach_emails_deal_id_fkey"
+            columns: ["deal_id"]
+            isOneToOne: false
+            referencedRelation: "pipeline_deals"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "outreach_emails_task_id_fkey"
+            columns: ["task_id"]
+            isOneToOne: false
+            referencedRelation: "task_queue"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       pipeline_deals: {
         Row: {
           created_at: string
@@ -564,6 +637,7 @@ export type Database = {
           created_at: string
           critic_notes: string | null
           critic_passed: boolean
+          deal_id: string | null
           draft_payload: NonNullable<Json>
           id: string
           skill_name: string
@@ -578,6 +652,7 @@ export type Database = {
           created_at?: string
           critic_notes?: string | null
           critic_passed?: boolean
+          deal_id?: string | null
           draft_payload?: NonNullable<Json>
           id?: string
           skill_name: string
@@ -591,6 +666,7 @@ export type Database = {
           created_at?: string
           critic_notes?: string | null
           critic_passed?: boolean
+          deal_id?: string | null
           draft_payload?: NonNullable<Json>
           id?: string
           skill_name?: string
@@ -601,6 +677,13 @@ export type Database = {
           workspace_id?: Database["public"]["Enums"]["workspace_slug"]
         }
         Relationships: [
+          {
+            foreignKeyName: "task_queue_deal_id_fkey"
+            columns: ["deal_id"]
+            isOneToOne: false
+            referencedRelation: "pipeline_deals"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "task_queue_supervisor_same_workspace_fk"
             columns: ["supervisor_id", "workspace_id"]

@@ -11,6 +11,8 @@ export type PipelineTrack = {
 export type WorkspaceConfig = {
   slug: WorkspaceSlug;
   label: string;
+  /** Compact pill label for phone lane switchers. */
+  shortLabel: string;
   tagline: string;
   accent: string;
   airGapped: boolean;
@@ -22,6 +24,7 @@ export const WORKSPACES: Record<WorkspaceSlug, WorkspaceConfig> = {
   centravity: {
     slug: "centravity",
     label: "Centravity",
+    shortLabel: "Centravity",
     tagline: "B2B SaaS pipeline",
     accent: "#06b6d4",
     airGapped: false,
@@ -39,7 +42,8 @@ export const WORKSPACES: Record<WorkspaceSlug, WorkspaceConfig> = {
   },
   stoops_spokane: {
     slug: "stoops_spokane",
-    label: "Stoops Spokane",
+    label: "Stoops Insurance",
+    shortLabel: "Stoops Ins.",
     tagline: "The Bearded Agent + partner intake",
     accent: "#f59e0b",
     airGapped: true,
@@ -63,6 +67,7 @@ export const WORKSPACES: Record<WorkspaceSlug, WorkspaceConfig> = {
   neon_safari: {
     slug: "neon_safari",
     label: "Neon Safari",
+    shortLabel: "Neon Safari",
     tagline: "3D animal shorts engine",
     accent: "#10b981",
     airGapped: false,
@@ -81,6 +86,7 @@ export const WORKSPACES: Record<WorkspaceSlug, WorkspaceConfig> = {
   little_blueberry: {
     slug: "little_blueberry",
     label: "Little Blueberry",
+    shortLabel: "Blueberry",
     tagline: "KDP auto-pipeline + QR flywheel",
     accent: "#6366f1",
     airGapped: false,
@@ -99,6 +105,7 @@ export const WORKSPACES: Record<WorkspaceSlug, WorkspaceConfig> = {
   bearded_apparel: {
     slug: "bearded_apparel",
     label: "Bearded Apparel",
+    shortLabel: "Apparel",
     tagline: "Pre-launch niche & trend scout",
     accent: "#f97316",
     airGapped: false,

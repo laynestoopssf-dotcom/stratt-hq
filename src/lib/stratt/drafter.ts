@@ -11,9 +11,9 @@ function draftSchemas(skill: Skill) {
   const properties: Record<string, unknown> = {};
 
   for (const field of skill.output_fields) {
-    const limit = field.max_chars
-      ? ` ${field.type === "string" ? "At most" : "Each item at most"} ${field.max_chars} characters.`
-      : "";
+    const limit =
+      (field.max_chars ? ` ${field.type === "string" ? "At most" : "Each item at most"} ${field.max_chars} characters.` : "") +
+      (field.must_include?.length ? ` Must contain verbatim: ${field.must_include.map((phrase) => JSON.stringify(phrase)).join(", ")}.` : "");
     if (field.type === "string") {
       shape[field.name] = z.string().min(1);
       properties[field.name] = { type: "string", description: field.description + limit };

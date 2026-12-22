@@ -15,6 +15,7 @@ import {
   ShieldQuestion,
   XCircle,
 } from "lucide-react";
+import { OutreachComposer } from "@/components/outreach/OutreachComposer";
 import { Drawer } from "@/components/ui/Drawer";
 import { Badge } from "@/components/ui/Badge";
 import { SectionLabel } from "@/components/ui/SectionLabel";
@@ -172,6 +173,7 @@ export function ApprovalDrawer({ task, supervisorName, onClose, onPatched }: App
   }
 
   const isKdpPack = task.workspace_id === "little_blueberry" && task.skill_name === "kdp_book_production_pack";
+  const isOutreach = task.workspace_id === "centravity" && task.skill_name === "cold_demo_outreach" && Boolean(task.deal_id);
 
   async function openInBookStudio() {
     if (!task) return;
@@ -290,6 +292,8 @@ export function ApprovalDrawer({ task, supervisorName, onClose, onPatched }: App
             </p>
           </div>
         )}
+
+        {isOutreach && <OutreachComposer key={task.id} task={task} onPatched={onPatched} />}
 
         <section>
           <div className="mb-2 flex items-center justify-between">

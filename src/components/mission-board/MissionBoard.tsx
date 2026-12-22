@@ -17,17 +17,9 @@ type MissionBoardProps = {
 
 type MobileLane = "urgent" | WorkspaceSlug;
 
-const SHORT_LABELS: Record<WorkspaceSlug, string> = {
-  centravity: "Centravity",
-  stoops_spokane: "Stoops",
-  neon_safari: "Neon Safari",
-  little_blueberry: "Blueberry",
-  bearded_apparel: "Apparel",
-};
-
 const URGENT_ACCENT = "#10b981";
 
-const vaultTag = (slug: WorkspaceSlug) => ({ label: SHORT_LABELS[slug], accent: WORKSPACES[slug].accent });
+const vaultTag = (slug: WorkspaceSlug) => ({ label: WORKSPACES[slug].shortLabel, accent: WORKSPACES[slug].accent });
 
 export function MissionBoard({ tasks, loading, agentNames, onPatched }: MissionBoardProps) {
   const [filter, setFilter] = useState<TaskFilterId>("all");
@@ -105,7 +97,7 @@ export function MissionBoard({ tasks, loading, agentNames, onPatched }: MissionB
                 style={selected ? { borderColor: `${accent}99`, backgroundColor: `${accent}1f` } : undefined}
               >
                 <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: accent }} />
-                {lane === "urgent" ? "All Urgent" : SHORT_LABELS[lane]}
+                {lane === "urgent" ? "All Urgent" : WORKSPACES[lane].shortLabel}
                 {count > 0 && (
                   <span className="rounded-full bg-signal-emerald px-1.5 font-mono text-[10px] font-semibold text-obsidian">
                     {count}
