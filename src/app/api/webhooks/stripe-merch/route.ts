@@ -58,7 +58,8 @@ export async function POST(request: Request) {
       }),
     );
 
-    const heartbeat = await healHeartbeat(admin, WORKSPACE, "order_routed_within_1h");
+    // Bearded Apparel is pre-launch, so this check only exists once a live store re-registers it.
+    const heartbeat = await healHeartbeat(admin, WORKSPACE, "order_routed_within_1h", { optional: true });
 
     const firstName = order.customer_name.split(/\s+/)[0];
     const itemList = order.items.map((item) => `${item.qty}x ${item.title}`).join(", ");

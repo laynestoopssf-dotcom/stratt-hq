@@ -1,6 +1,12 @@
 import "server-only";
-import { ApiError, GoogleGenAI } from "@google/genai";
+import {
+  ApiError,
+  GoogleGenAI,
+  type GenerateContentResponse,
+  type GenerateContentResponseUsageMetadata,
+} from "@google/genai";
 import { z } from "zod";
+import { estimateCostUsd } from "./pricing";
 
 export const ORCHESTRATOR_MODEL = process.env.GEMINI_ORCHESTRATOR_MODEL || "gemini-3.5-flash-lite";
 export const CRITIC_MODEL = process.env.GEMINI_CRITIC_MODEL || "gemini-3.5-flash-lite";
@@ -14,6 +20,9 @@ export type GeminiErrorCode =
   | "gemini_error";
 
 export class GeminiError extends Error {
+  /** Set when Gemini answered (and billed tokens) but the output was unusable. */
+  usage?: GeminiUsage;
+
   constructor(
     readonly code: GeminiErrorCode,
     message: string,
@@ -21,6 +30,35 @@ export class GeminiError extends Error {
   ) {
     super(message);
   }
+}
+
+export type GeminiUsage = {
+  model: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  estimated_cost_usd: number;
+  duration_ms: number;
+};
+
+export type GeminiResult<T> = { data: T; usage: GeminiUsage };
+
+/** Usage carried by a failed call, if Gemini responded before it failed. */
+export function usageOf(err: unknown): GeminiUsage | undefined {
+  return err instanceof GeminiError ? err.usage : undefined;
+}
+
+function toUsage(model: string, metadata: GenerateContentResponseUsageMetadata | undefined, startedAt: number): GeminiUsage {
+  const prompt = metadata?.promptTokenCount ?? 0;
+  const completion = (metadata?.candidatesTokenCount ?? 0) + (metadata?.thoughtsTokenCount ?? 0);
+  return {
+    model,
+    prompt_tokens: prompt,
+    completion_tokens: completion,
+    total_tokens: metadata?.totalTokenCount ?? prompt + completion,
+    estimated_cost_usd: estimateCostUsd(model, prompt, completion),
+    duration_ms: Math.round(performance.now() - startedAt),
+  };
 }
 
 let client: GoogleGenAI | null = null;
@@ -48,7 +86,10 @@ type GenerateJsonOptions<T> = {
   temperature: number;
 };
 
-/** Structured-output call: Gemini is constrained to `jsonSchema`, then the result is re-validated with Zod. */
+/**
+ * Structured-output call: Gemini is constrained to `jsonSchema`, then the result is re-validated with Zod.
+ * Returns wall-clock latency and token usage alongside the data for the agent_runs ledger.
+ */
 export async function generateJson<T>({
   model,
   system,
@@ -56,10 +97,11 @@ export async function generateJson<T>({
   jsonSchema,
   schema,
   temperature,
-}: GenerateJsonOptions<T>): Promise<T> {
-  let text: string | undefined;
+}: GenerateJsonOptions<T>): Promise<GeminiResult<T>> {
+  const startedAt = performance.now();
+  let response: GenerateContentResponse;
   try {
-    const response = await getClient().models.generateContent({
+    response = await getClient().models.generateContent({
       model,
       contents: prompt,
       config: {
@@ -69,25 +111,28 @@ export async function generateJson<T>({
         responseJsonSchema: jsonSchema,
       },
     });
-    text = response.text;
   } catch (err) {
     throw toGeminiError(err, model);
   }
 
-  if (!text) throw new GeminiError("gemini_bad_output", "Gemini returned an empty response.");
+  const usage = toUsage(model, response.usageMetadata, startedAt);
+  const badOutput = (message: string) => Object.assign(new GeminiError("gemini_bad_output", message), { usage });
+
+  const text = response.text;
+  if (!text) throw badOutput("Gemini returned an empty response.");
 
   let data: unknown;
   try {
     data = JSON.parse(text);
   } catch {
-    throw new GeminiError("gemini_bad_output", "Gemini returned malformed JSON.");
+    throw badOutput("Gemini returned malformed JSON.");
   }
 
   const parsed = schema.safeParse(data);
   if (!parsed.success) {
-    throw new GeminiError("gemini_bad_output", `Gemini output failed validation: ${z.prettifyError(parsed.error)}`);
+    throw badOutput(`Gemini output failed validation: ${z.prettifyError(parsed.error)}`);
   }
-  return parsed.data;
+  return { data: parsed.data, usage };
 }
 
 export function toGeminiError(err: unknown, model: string): GeminiError {

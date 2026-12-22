@@ -3,11 +3,114 @@ import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { callStratt } from "@/lib/stratt/api";
 import type { DispatchResult } from "@/lib/stratt/types";
 import type { Tables } from "@/types/database";
+import { DEPARTMENT_BADGES, runsInWindow, summarizeRuns, type RunStats } from "@/lib/agents";
+import { WORKSPACE_ORDER, type WorkspaceSlug } from "@/lib/workspaces";
 import { LIVE_TOOL_NAMES, liveToolArgs, type LiveToolName } from "./shared";
 
 export type ToolOutcome = { ok: true; output: Record<string, unknown>; summary: string } | { ok: false; error: string };
 
 const fail = (error: string): ToolOutcome => ({ ok: false, error });
+
+const RUN_COLUMNS =
+  "id, workspace_id, agent_card_id, task_id, run_type, model, total_tokens, estimated_cost_usd, duration_ms, passed, summary, created_at";
+const pct = (rate: number | null) => (rate === null ? null : Math.round(rate * 100));
+
+/** Spoken-friendly rollup of a set of runs. */
+function speakableStats(stats: RunStats) {
+  return {
+    runs: stats.runs,
+    missions_worked: stats.tasks,
+    tokens: stats.tokens,
+    estimated_usd: Math.round(stats.cost_usd * 100) / 100,
+    avg_seconds: stats.avg_ms === null ? null : Math.round(stats.avg_ms / 100) / 10,
+    critic_pass_rate_pct: pct(stats.pass_rate),
+  };
+}
+
+/** Agent cards, operating stages, and recent runs for one vault or all five, read as the owner. */
+async function loadWorkforce(workspace_id?: WorkspaceSlug) {
+  const supabase = getSupabaseBrowserClient();
+  let cards = supabase.from("agent_cards").select("id, workspace_id, role, name, autonomy_mode, is_active");
+  let stages = supabase.from("workspaces").select("id, operating_stage");
+  let runs = supabase.from("agent_runs").select(RUN_COLUMNS);
+  if (workspace_id) {
+    cards = cards.eq("workspace_id", workspace_id);
+    stages = stages.eq("id", workspace_id);
+    runs = runs.eq("workspace_id", workspace_id);
+  }
+  const [cardRes, stageRes, runRes] = await Promise.all([
+    cards.order("workspace_id"),
+    stages,
+    runs.order("created_at", { ascending: false }).limit(2000),
+  ]);
+  const error = cardRes.error ?? stageRes.error ?? runRes.error;
+  if (error) throw new Error(error.message);
+
+  const allRuns = runRes.data ?? [];
+  const taskIds = [...new Set(allRuns.map((run) => run.task_id).filter((id): id is string => !!id))].slice(0, 200);
+  const titles = new Map<string, string>();
+  if (taskIds.length) {
+    const { data } = await supabase.from("task_queue").select("id, title").in("id", taskIds);
+    for (const task of data ?? []) titles.set(task.id, task.title);
+  }
+
+  return {
+    cards: cardRes.data ?? [],
+    stages: new Map((stageRes.data ?? []).map((row) => [row.id, row.operating_stage])),
+    runs: allRuns,
+    titles,
+  };
+}
+
+async function getAgentWorkforce({ workspace_id }: z.infer<typeof liveToolArgs.get_agent_workforce>): Promise<ToolOutcome> {
+  const { cards, stages, runs, titles } = await loadWorkforce(workspace_id);
+  const weekRuns = runsInWindow(runs, "7d");
+  const latestTitle = (stats: RunStats) => {
+    const taskId = stats.latest?.task_id;
+    return taskId ? (titles.get(taskId) ?? null) : null;
+  };
+
+  const vaults = workspace_id ? [workspace_id] : WORKSPACE_ORDER;
+  const departments = vaults.map((vault) => {
+    const members = cards.filter((card) => card.workspace_id === vault);
+    return {
+      workspace_id: vault,
+      operating_stage: stages.get(vault) ?? null,
+      badge: DEPARTMENT_BADGES[vault],
+      agents: members.map((card) => {
+        const mine = runs.filter((run) => run.agent_card_id === card.id);
+        const all = summarizeRuns(mine);
+        return {
+          name: card.name,
+          role: card.role,
+          autonomy_mode: card.autonomy_mode,
+          active: card.is_active,
+          all_time: speakableStats(all),
+          last_7_days: speakableStats(summarizeRuns(runsInWindow(mine, "7d"))),
+          latest_mission: latestTitle(all),
+          latest_activity_at: all.latest?.created_at ?? null,
+        };
+      }),
+    };
+  });
+
+  const fleet = summarizeRuns(runs);
+  return {
+    ok: true,
+    summary: `${cards.length} agents, ${fleet.runs} runs, $${fleet.cost_usd.toFixed(2)}`,
+    output: {
+      scope: workspace_id ?? "all_departments",
+      hierarchy:
+        "Tier 1 Stratt Core routes and directs; tier 2 has one Department Supervisor and one Adversarial QC Critic per vault.",
+      supervisors: cards.filter((card) => card.role === "supervisor").length,
+      critics: cards.filter((card) => card.role === "critic").length,
+      fleet_all_time: { ...speakableStats(fleet), critic_first_pass_rate_pct: pct(fleet.first_pass_rate) },
+      fleet_last_7_days: speakableStats(summarizeRuns(weekRuns)),
+      stratt_core_routing_runs: runs.filter((run) => run.run_type === "routing").length,
+      departments,
+    },
+  };
+}
 
 async function getCockpitBriefing({ workspace_id }: z.infer<typeof liveToolArgs.get_cockpit_briefing>): Promise<ToolOutcome> {
   const supabase = getSupabaseBrowserClient();
@@ -23,10 +126,11 @@ async function getCockpitBriefing({ workspace_id }: z.infer<typeof liveToolArgs.
     dealQuery = dealQuery.eq("workspace_id", workspace_id);
   }
 
-  const [sla, tasks, deals] = await Promise.all([
+  const [sla, tasks, deals, workforce] = await Promise.all([
     slaQuery,
     taskQuery.order("updated_at", { ascending: false }).limit(15),
     dealQuery,
+    loadWorkforce(workspace_id),
   ]);
   if (sla.error || tasks.error || deals.error) return fail((sla.error ?? tasks.error ?? deals.error)!.message);
   const heartbeats = sla.data ?? [];
@@ -51,11 +155,19 @@ async function getCockpitBriefing({ workspace_id }: z.infer<typeof liveToolArgs.
     entry.by_stage[stage] = (entry.by_stage[stage] ?? 0) + 1;
   }
 
+  const week = summarizeRuns(runsInWindow(workforce.runs, "7d"));
+
   return {
     ok: true,
     summary: `${breached.length} breached SLA, ${awaiting.length} awaiting`,
     output: {
       scope: workspace_id ?? "all_vaults",
+      operating_stages: Object.fromEntries(workforce.stages),
+      workforce_last_7_days: {
+        supervisors: workforce.cards.filter((card) => card.role === "supervisor").length,
+        critics: workforce.cards.filter((card) => card.role === "critic").length,
+        ...speakableStats(week),
+      },
       sla: { breached, healthy_checks: heartbeats.length - breached.length },
       awaiting_layne: awaiting.map(({ id, title, workspace_id: vault, critic_passed }) => ({
         task_id: id,
@@ -154,6 +266,10 @@ export async function executeLiveTool(name: string | undefined, rawArgs: unknown
       case "get_cockpit_briefing": {
         const args = liveToolArgs.get_cockpit_briefing.safeParse(rawArgs ?? {});
         return args.success ? await getCockpitBriefing(args.data) : fail(z.prettifyError(args.error));
+      }
+      case "get_agent_workforce": {
+        const args = liveToolArgs.get_agent_workforce.safeParse(rawArgs ?? {});
+        return args.success ? await getAgentWorkforce(args.data) : fail(z.prettifyError(args.error));
       }
       case "dispatch_mission": {
         const args = liveToolArgs.dispatch_mission.safeParse(rawArgs);

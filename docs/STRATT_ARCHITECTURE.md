@@ -11,13 +11,13 @@ STRATT HQ is a standalone executive control plane: an AI command center, a multi
 
 ## 2. The Five Workspace Vaults
 
-| `workspace_id` | Venture | Accent |
-| --- | --- | --- |
-| `centravity` | B2B SaaS sales pipeline | `#06b6d4` cyan |
-| `stoops_spokane` | *The Bearded Agent* local brand + Partner Referral Intake | `#f59e0b` gold |
-| `neon_safari` | Autonomous 3D animal shorts pipeline | `#10b981` emerald |
-| `little_blueberry` | Book catalog + QR bonus-page reader flywheel | `#6366f1` indigo |
-| `bearded_apparel` | `Show Up As You Are` apparel & grooming drops | `#f97316` orange |
+| `workspace_id` | Venture | `operating_stage` | Accent |
+| --- | --- | --- | --- |
+| `centravity` | B2B SaaS sales pipeline | `beta` | `#06b6d4` cyan |
+| `stoops_spokane` | *The Bearded Agent* local brand + Partner Referral Intake | `live` | `#f59e0b` gold |
+| `neon_safari` | Autonomous 3D animal shorts pipeline | `live` | `#10b981` emerald |
+| `little_blueberry` | KDP coloring/activity book auto-pipeline + QR bonus reader flywheel | `kdp_automation` | `#6366f1` indigo |
+| `bearded_apparel` | Pre-launch bearded grooming & self-care apparel research (no live store) | `pre_launch` | `#f97316` orange |
 
 Crimson `#ef4444` is reserved for alerts (SLA breaches, critic failures) and is never a workspace accent.
 
@@ -140,21 +140,24 @@ Each workspace's rules live in `workspaces.compliance_rules` (jsonb) so the Crit
 - **Forbidden:** viewer-level PII; platform credentials stored in rows (use env or vault only).
 
 ### `little_blueberry` — Book Catalog & Reader Flywheel
-- **Allowed:** catalog metadata, aggregate KDP CSV sales, QR bonus-page funnel state (`qr_scan -> parent_optin -> launch_team -> repeat_buyer`) with opt-in contact data.
-- **Forbidden:** data about children; contacting anyone who has not opted in.
+- **Allowed:** catalog metadata, book production assets (concepts, illustration prompt manifests, cover briefs, KDP metadata), aggregate KDP CSV sales, QR bonus-page funnel state (`qr_scan -> parent_optin -> launch_team -> repeat_buyer`) with opt-in contact data.
+- **KDP rules (`compliance_rules.kdp_rules`):** default 8.5 x 11 in, single-sided, 96 pages, white paper, no bleed; 7 backend keywords of at most 50 characters; AI-generated content must be disclosed. Human gates: Layne approves artwork and performs the final upload on kdp.amazon.com.
+- **Forbidden:** data about children; contacting anyone who has not opted in; review incentives.
 
-### `bearded_apparel` — Show Up As You Are
-- **Allowed:** drop and capsule metadata, order lifecycle state, SKU routing decisions.
-- **Routing rule:** apparel SKUs go to **Printify**, grooming SKUs go to **Supliful**. Orders flow Stripe -> Make.com webhook -> fulfillment provider.
-- **Forbidden:** storing full card data or full shipping addresses beyond what fulfillment needs.
+### `bearded_apparel` — Pre-Launch (Show Up As You Are)
+- **Stage:** pre-launch. There is no live store, so drafts may not claim orders, customers, reviews, or inventory, and market numbers are estimates.
+- **Allowed:** trend and sub-niche research, competitor gap notes (public, brand-level), Printify + Supliful bundle margin math, validation experiments, capsule concepts. Order lifecycle state applies once a store launches.
+- **Routing rule (post-launch):** apparel SKUs go to **Printify**, grooming SKUs go to **Supliful**. Orders flow Stripe -> Make.com webhook -> fulfillment provider.
+- **Forbidden:** insurance language; storing full card data or full shipping addresses beyond what fulfillment needs.
 
 ## 6. Data Model (`supabase/migrations/`)
 
 | Table | Purpose | Realtime |
 | --- | --- | --- |
 | `stratt_owners` | Auth user IDs allowed to operate STRATT HQ | no |
-| `workspaces` | Vault metadata, compliance rules, accent, autonomy thresholds | no |
-| `agent_cards` | A2A registry for Tier 2 and Tier 3 agents | no |
+| `workspaces` | Vault metadata, compliance rules, accent, autonomy thresholds, `operating_stage` | no |
+| `agent_cards` | A2A registry for Tier 2 and Tier 3 agents, with `autonomy_mode` | yes |
+| `agent_runs` | Token & work ledger: one row per Gemini execution | yes |
 | `task_queue` | Mission Board items and the critic gate | yes |
 | `pipeline_deals` | Multi-venture CRM deals, referrals, and orders | yes |
 | `sla_heartbeats` | Deterministic pacing watchdog | yes |
@@ -162,7 +165,7 @@ Each workspace's rules live in `workspaces.compliance_rules` (jsonb) so the Crit
 
 All Realtime tables use `replica identity full`, so UPDATE and DELETE events carry the full previous row.
 
-Migration 005 adds `pipeline_deals.external_ref` (unique per `workspace_id, track`) so webhook replays update the same card, plus `dev_handoffs.brief` and `dev_handoffs.source_task_id`.
+Migration 005 adds `pipeline_deals.external_ref` (unique per `workspace_id, track`) so webhook replays update the same card, plus `dev_handoffs.brief` and `dev_handoffs.source_task_id`. Migration 006 adds the Phase 2C workforce ledger (see section 13).
 
 ## 7. Security Model
 
@@ -196,7 +199,7 @@ All bodies are Zod-validated (`src/lib/schemas/webhooks.ts`); malformed payloads
 
 | Route | Vault | Payload | Effects |
 | --- | --- | --- | --- |
-| `stripe-merch` | `bearded_apparel` | `order_id`, `customer_name`, `amount_cents`, `items[]{sku, title, vendor_type: printify\|supliful, qty}` | Order card to `routed` (`stripe:<order_id>`), heals `order_routed_within_1h`, queues a self-care thank-you task in `qc_review` and runs the Critic after the response. Returns `printify_fulfillment[]` and `supliful_fulfillment[]` for Make.com. |
+| `stripe-merch` | `bearded_apparel` | `order_id`, `customer_name`, `amount_cents`, `items[]{sku, title, vendor_type: printify\|supliful, qty}` | Order card to `routed` (`stripe:<order_id>`), heals `order_routed_within_1h` if that check exists (removed while the vault is pre-launch), queues a self-care thank-you task in `qc_review` and runs the Critic after the response. Returns `printify_fulfillment[]` and `supliful_fulfillment[]` for Make.com. |
 | `cal` | `centravity` | `event: BOOKING_CREATED\|BOOKING_RESCHEDULED\|BOOKING_NO_SHOW`, `attendee_name`, `agency_name`, `email`, `scheduled_at` (ISO 8601) | Prospect (`cal:<email>`) to `demo_booked` or `demo_noshow` (never regresses `beta_50`/`full_mrr`), heals `demo_followup_within_24h`, queues a pre-call brief or no-show reschedule task once per event. |
 | `partner-intake` | `stoops_spokane` | strictly `contact_name`, `contact_channel: phone\|text\|email\|in_person\|social_dm`, `partner_name`, `general_topic` | Air-gap scan first (`422` on any violation, see section 5), then a warm referral card at `partner_intake`, heals `partner_intake_reply_within_4h`. |
 | `blueberry-optin` | `little_blueberry` | `reader_label` or `first_name`, `book_slug` (kebab-case), `bonus_pack_id` | One flywheel card per book + pack (`optin:<book>:<pack>`) advanced to `parent_optin` with `optin_count`, heals `qr_optin_digest_daily`. |
@@ -264,7 +267,7 @@ sequenceDiagram
   B->>G: sendToolResponse
 ```
 
-- **Ephemeral token:** `GEMINI_API_KEY` stays on the server. The whole `LiveConnectConfig` is locked into the token: the Stratt persona, the voice, the four tool declarations, both transcriptions, session resumption, and sliding-window context compression. The browser cannot change Stratt's instructions or tools, and a token opens exactly one session. Upstream errors are mapped to fixed messages.
+- **Ephemeral token:** `GEMINI_API_KEY` stays on the server. The whole `LiveConnectConfig` is locked into the token: the Stratt persona, the voice, the tool declarations (five since Phase 2C), both transcriptions, session resumption, and sliding-window context compression. The browser cannot change Stratt's instructions or tools, and a token opens exactly one session. Upstream errors are mapped to fixed messages.
 - **Model:** `GEMINI_LIVE_MODEL`, otherwise the first of `gemini-3.8-live`, `gemini-4-live`, `gemini-live-1`, and `gemini-live-2.5-flash-native-audio` whose `supportedActions` include `bidiGenerateContent` (resolved once per server process). The voice is `GEMINI_LIVE_VOICE` or the UI selector (`Aoede`, `Kore`, `Leda`, `Zephyr`).
 - **Capture (`src/lib/audio/micCapture.ts`):** the mic opens only after the socket is up, with echo cancellation, noise suppression, and auto gain. An `AudioWorklet` downmixes to mono, box-filters down to 16 kHz, converts to 16-bit LE PCM, and posts 40 ms chunks. Mute drops frames and sends `audioStreamEnd`; the session stays open.
 - **Playback (`src/lib/audio/pcmPlayer.ts`):** 24 kHz chunks become `AudioBufferSourceNode`s scheduled on a running cursor (gapless) through an output `AnalyserNode`. On `serverContent.interrupted`, every playing and queued source is stopped and the cursor resets (barge-in).
@@ -304,3 +307,45 @@ sequenceDiagram
    - Sign in **inside the installed app with Password**. A Home Screen app has its own cookie jar, so a magic link tapped in Mail signs in Safari, not the app.
    - Start a Boardroom Call and allow the microphone. The `WAKE` pill should appear next to the timer.
 8. **Hygiene:** `.env*` (except `.env.local.example`) and `.cursor/mcp.json` are gitignored. `npm run lint` and `npm run build` must be clean before promoting a deployment.
+
+## 13. Phase 2C: Agent Workforce Telemetry, Token Ledger, Re-Alignment, Voice Org Awareness
+
+### Migration 006 (`006_agent_workforce_and_prelaunch.sql`)
+- `workspaces.operating_stage` (`live | beta | pre_launch | kdp_automation`) and `agent_cards.autonomy_mode` (`manual | supervised | proactive`, default `supervised`).
+- `agent_runs`: `workspace_id` (NOT NULL, vault-isolated), `agent_card_id`, `task_id`, `run_type` (`routing | drafting | revision | critic | q_spec | live_voice`), `model`, prompt/completion/total tokens, `estimated_cost_usd`, `duration_ms`, `passed`, `summary`, `created_at`. RLS is owner-only via `is_stratt_owner()`. `authenticated` and `service_role` get select/insert/update/delete (no truncate), and `anon` gets nothing. `agent_runs` and `agent_cards` are in `supabase_realtime` with replica identity full.
+- **Re-alignment:**
+  - `bearded_apparel` becomes the **Pre-Launch Market & Niche Scout**. Its SLA `order_routed_within_1h` is replaced by `weekly_niche_radar` (10080 minutes), which heals whenever a `niche_and_trend_scout` mission passes the Critic (`SKILL_HEARTBEATS` in `src/lib/agents.ts`).
+  - `little_blueberry` becomes the **Autonomous KDP Production & Flywheel Lead**, with `kdp_rules` and the two human gates.
+- Twenty seeded `agent_runs` (summaries start with "Sample:") give the page history before real traffic.
+
+### Ledger (`src/lib/gemini/`, `src/lib/stratt/ledger.ts`)
+- `generateJson` times every call and returns `{ data, usage }`. `usage` comes from `response.usageMetadata` (completion = candidates + thinking tokens) and is priced by `pricing.ts`.
+- Bad-output errors (empty, malformed JSON, or schema mismatch) still carry the billed `usage`, so failed drafts are logged too.
+- `recordAgentRun` writes through the admin client and never throws. A ledger outage logs to the server console and never blocks a mission, the Critic's self-heal loop, or failure recovery.
+- **What gets logged:**
+  - Router: `routing`, agent null, only when Stratt Core classified the directive.
+  - Supervisor: `drafting` and `revision`.
+  - Critic: `critic`, with `passed`.
+  - `/api/q-relay` prompt mode: `q_spec`.
+- Live voice sessions are not logged yet: a call spans vaults, while `workspace_id` is required. Tool calls made during a call (dispatch, Q-SPEC) are logged through their API routes.
+- **Rates are estimates:** USD per 1M tokens is `gemini-3.5-flash-lite` 0.10/0.40, `gemini-3.5-flash` 0.30/2.50, and `gemini-3.8-live` 3/12 (input/output). Unknown models fall back to flash. Confirm these against Google's pricing page and edit `GEMINI_RATES_PER_M`.
+- Playbook fields may declare `max_chars`. The Critic's deterministic pre-flight flags overruns as `Limit:` violations, so the self-heal revision fixes them instead of aborting the mission.
+
+### Playbooks
+- `skills/bearded_apparel/niche-and-trend-scout.md` (`niche_and_trend_scout`) produces the sub-niche angle, identity hook, competitor gaps, Printify + Supliful test bundles with COGS and margin, a validation experiment, and capsule names. It forbids live-store claims and insurance language.
+- `skills/little_blueberry/kdp-book-production-pack.md` (`kdp_book_production_pack`) produces the title, trim spec (8.5 x 11, 96 pages), cover wrap brief, a THEME + PLATE illustration batch (input for the Phase 2D PDF compiler), exactly 7 backend keywords of at most 50 characters, a KDP-safe HTML description (at most 4000 characters), BISAC codes, the QR hook, and the AI-disclosure checklist.
+
+### `/agents` (`src/app/(deck)/agents`, `src/components/agents/`)
+- **Realtime:** the page subscribes to `agent_cards`, `agent_runs`, and `task_queue`. `workspaces` is read once for `operating_stage`.
+- **Rollup strip:** runs, tokens, estimated spend, Critic first-pass rate (share of missions whose first verdict passed), average turnaround in ms, and the "5 Supervisors · 5 Critics" count. A 24h / 7d / All-time window drives the strip, the pods, and the log.
+- **Department pods** (desktop grid; on phones, swipe them or use the department filter tabs):
+  - Header: badge (`[PRE-LAUNCH SCOUT]`, `[KDP AUTO-PIPELINE]`, `[AIR-GAP WALL]`, `[BETA ENGINE]`, `[3D SHORTS BRIDGE]`), operating stage, and in-flight mission count.
+  - Supervisor telemetry: missions, runs, average speed, tokens, spend, and latest mission. Critic telemetry: reviews, pass and reject rates, tokens, spend, and speed.
+  - The autonomy selector writes `autonomy_mode` to both of the department's cards under owner RLS. It is a stored policy flag for now; nothing self-starts yet.
+  - "Dispatch Department Brief" posts the directive and chosen playbook to `/api/stratt/dispatch`.
+- **Live Agent Work Log:** time, venture, agent (routing rows show "Stratt Core"), run type, model, tokens, cost, duration, and QC verdict. It can be filtered by run type and department.
+
+### Voice org awareness (`src/lib/gemini/live.ts`, `src/lib/live/`)
+- The persona describes the three-tier hierarchy (Stratt Core, then 5 Supervisors and 5 Critics) and says she directs sub-agents rather than running departments herself. It also covers Bearded Apparel being pre-launch, and Little Blueberry's KDP automation with Layne's two human gates.
+- The new fifth tool, `get_agent_workforce({ workspace_id? })`, returns each department's stage, badge, and both agents (name, role, autonomy mode, all-time and 7-day runs, missions, tokens, USD, average seconds, Critic pass %, latest mission), plus fleet totals and the Critic first-pass rate.
+- `get_cockpit_briefing` now also returns `operating_stages` and a 7-day workforce rollup.

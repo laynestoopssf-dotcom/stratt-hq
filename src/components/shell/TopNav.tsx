@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { GitPullRequest, LayoutDashboard, LogOut, Network, TrendingUp } from "lucide-react";
+import { Bot, GitPullRequest, LayoutDashboard, LogOut, Network, TrendingUp } from "lucide-react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { ExecutiveOrgDrawer } from "@/components/org/ExecutiveOrgDrawer";
 import { RelayDrawer } from "@/components/relay/RelayDrawer";
@@ -12,6 +12,7 @@ import { WebhookSimulator } from "@/components/simulator/WebhookSimulator";
 const LINKS = [
   { href: "/", label: "Flight Deck", icon: LayoutDashboard },
   { href: "/pipelines", label: "Sales Pipelines", icon: TrendingUp },
+  { href: "/agents", label: "Agents", icon: Bot },
 ] as const;
 
 /** 44px icon targets on phones; labelled compact buttons from md up. */
@@ -38,7 +39,7 @@ export function TopNav({ email, isOwner }: { email: string; isOwner: boolean }) 
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-signal-emerald opacity-60" />
               <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-signal-emerald" />
             </span>
-            <span className="font-mono text-[11px] font-semibold tracking-[0.2em] text-ink max-[379px]:hidden sm:text-sm sm:tracking-[0.3em]">
+            <span className="font-mono text-[11px] font-semibold tracking-[0.2em] text-ink max-[439px]:hidden sm:text-sm sm:tracking-[0.3em]">
               STRATT HQ
             </span>
             <span className="hidden font-mono text-[10px] tracking-widest text-ink-faint sm:inline">

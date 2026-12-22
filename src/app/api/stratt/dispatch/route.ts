@@ -2,11 +2,12 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireOwner } from "@/lib/auth/requireOwner";
 import { StrattError, apiError, errorMessage, errorResponse } from "@/lib/api/errors";
-import { isGeminiConfigured } from "@/lib/gemini/client";
+import { isGeminiConfigured, usageOf } from "@/lib/gemini/client";
 import { directiveSchema } from "@/lib/schemas/directive";
 import { loadSkills } from "@/lib/skills/loader";
 import { runCritic } from "@/lib/stratt/critic";
-import { generateDraft } from "@/lib/stratt/drafter";
+import { generateDraft, type Draft } from "@/lib/stratt/drafter";
+import { recordAgentRun } from "@/lib/stratt/ledger";
 import { routeDirective } from "@/lib/stratt/router";
 import type { DispatchResult } from "@/lib/stratt/types";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
@@ -61,7 +62,17 @@ export async function POST(request: Request) {
     const id = inserted.id;
     taskId = id;
 
-    const saveDraft = async (draft: Record<string, string | string[]>) => {
+    if (route.usage) {
+      await recordAgentRun(admin, {
+        workspace_id: skill.workspace_id,
+        task_id: id,
+        run_type: "routing",
+        usage: route.usage,
+        summary: `Stratt Core routed to ${skill.skill_id}: ${route.reason}`,
+      });
+    }
+
+    const saveDraft = async (draft: Draft) => {
       const { error } = await admin
         .from("task_queue")
         .update({ draft_payload: draft, status: "qc_review" })
@@ -69,8 +80,31 @@ export async function POST(request: Request) {
       if (error) throw new StrattError("task_update_failed", error.message, 500);
     };
 
+    /** Supervisor draft (or self-heal revision), logged to the ledger whether or not the output was usable. */
+    const draftAndLog = async (revision?: Parameters<typeof generateDraft>[0]["revision"]) => {
+      const ledger = {
+        workspace_id: skill.workspace_id,
+        agent_card_id: supervisor?.id,
+        task_id: id,
+        run_type: revision ? "revision" : "drafting",
+      } as const;
+      try {
+        const { data, usage } = await generateDraft({ skill, workspace, supervisor, directive, revision });
+        await recordAgentRun(admin, {
+          ...ledger,
+          usage,
+          summary: revision ? `Self-heal revision of ${skill.title}` : `${skill.title} draft`,
+        });
+        return data;
+      } catch (err) {
+        const spent = usageOf(err);
+        if (spent) await recordAgentRun(admin, { ...ledger, usage: spent, passed: false, summary: `Draft unusable: ${errorMessage(err)}` });
+        throw err;
+      }
+    };
+
     await admin.from("task_queue").update({ status: "drafting" }).eq("id", id);
-    let draft = await generateDraft({ skill, workspace, supervisor, directive });
+    let draft = await draftAndLog();
     await saveDraft(draft);
 
     let attempts: 1 | 2 = 1;
@@ -78,13 +112,7 @@ export async function POST(request: Request) {
 
     if (!critic.passed) {
       attempts = 2;
-      draft = await generateDraft({
-        skill,
-        workspace,
-        supervisor,
-        directive,
-        revision: { draft, notes: critic.notes, violations: critic.violations },
-      });
+      draft = await draftAndLog({ draft, notes: critic.notes, violations: critic.violations });
       await saveDraft(draft);
       critic = await runCritic(admin, id, { onFail: "failed" });
     }

@@ -81,7 +81,7 @@ export const WORKSPACES: Record<WorkspaceSlug, WorkspaceConfig> = {
   little_blueberry: {
     slug: "little_blueberry",
     label: "Little Blueberry",
-    tagline: "Books + QR reader flywheel",
+    tagline: "KDP auto-pipeline + QR flywheel",
     accent: "#6366f1",
     airGapped: false,
     tracks: [
@@ -92,14 +92,14 @@ export const WORKSPACES: Record<WorkspaceSlug, WorkspaceConfig> = {
       },
     ],
     quickSkills: [
-      { skill: "reader_flywheel", label: "Invite the launch team" },
-      { skill: "kdp_csv_parsing", label: "Reconcile KDP royalties" },
+      { skill: "kdp_book_production_pack", label: "Build the next KDP production pack" },
+      { skill: "bonus_pack_funnel_and_kdp_seo", label: "Refresh the QR bonus funnel" },
     ],
   },
   bearded_apparel: {
     slug: "bearded_apparel",
     label: "Bearded Apparel",
-    tagline: "Show Up As You Are drops",
+    tagline: "Pre-launch niche & trend scout",
     accent: "#f97316",
     airGapped: false,
     tracks: [
@@ -115,8 +115,8 @@ export const WORKSPACES: Record<WorkspaceSlug, WorkspaceConfig> = {
       },
     ],
     quickSkills: [
-      { skill: "drop_planning", label: "Plan the next capsule" },
-      { skill: "order_lifecycle", label: "Check stuck orders" },
+      { skill: "niche_and_trend_scout", label: "Run this week's niche radar" },
+      { skill: "self_care_capsule_drop", label: "Sketch a capsule concept" },
     ],
   },
 };

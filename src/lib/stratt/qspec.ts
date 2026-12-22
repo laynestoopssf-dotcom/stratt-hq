@@ -92,7 +92,7 @@ Source Mission Board task:
 Repository file index:
 ${files.length ? files.join("\n") : "(unavailable in this runtime; infer conventional Next.js src/ paths)"}`;
 
-  return generateJson({
+  return generateJson<z.infer<typeof specSchema>>({
     model: ORCHESTRATOR_MODEL,
     system,
     prompt,

@@ -20,6 +20,26 @@ export function timeAgo(iso: string | null | undefined): string {
   return relative.format(Math.round(seconds / 86400), "day");
 }
 
+/** Sub-cent Gemini spend needs more precision than whole-dollar pipeline values. */
+export function formatUsd(usd: number): string {
+  if (usd > 0 && usd < 0.01) return `$${usd.toFixed(4)}`;
+  return `$${usd.toFixed(2)}`;
+}
+
+const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+
+export function formatTokens(tokens: number): string {
+  return compact.format(tokens);
+}
+
+export function formatMs(ms: number | null): string {
+  return ms === null ? "-" : `${ms.toLocaleString("en-US")} ms`;
+}
+
+export function formatRate(rate: number | null): string {
+  return rate === null ? "-" : `${Math.round(rate * 100)}%`;
+}
+
 export function shortId(id: string | null | undefined): string {
   return id ? id.slice(0, 8) : "-";
 }

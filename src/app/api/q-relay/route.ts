@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { StrattError, apiError, errorResponse } from "@/lib/api/errors";
-import { GeminiError, isGeminiConfigured } from "@/lib/gemini/client";
+import { GeminiError, isGeminiConfigured, usageOf, type GeminiUsage } from "@/lib/gemini/client";
+import { recordAgentRun } from "@/lib/stratt/ledger";
 import { generateQSpec, nextSpecCode } from "@/lib/stratt/qspec";
 import { qRelayListSchema, qSpecCreateSchema, qSpecDirectSchema, qSpecPatchSchema } from "@/lib/qRelay";
 import { authorizeQRelay } from "@/lib/webhooks/auth";
@@ -62,11 +63,20 @@ export async function POST(request: Request) {
 
     let spec: z.infer<typeof qSpecDirectSchema>;
     let generated = false;
+    let usage: GeminiUsage | undefined;
+    const ledger = { workspace_id: body.workspace_id, task_id: body.source_task_id ?? null, run_type: "q_spec" } as const;
     if ("prompt" in body) {
       if (!isGeminiConfigured()) {
         return apiError(503, "gemini_not_configured", "GEMINI_API_KEY is not set in .env.local.");
       }
-      const draft = await generateQSpec({ workspace, prompt: body.prompt, sourceTask });
+      let draft: Awaited<ReturnType<typeof generateQSpec>>["data"];
+      try {
+        ({ data: draft, usage } = await generateQSpec({ workspace, prompt: body.prompt, sourceTask }));
+      } catch (err) {
+        const spent = usageOf(err);
+        if (spent) await recordAgentRun(admin, { ...ledger, usage: spent, passed: false, summary: "Q-SPEC output unusable" });
+        throw err;
+      }
       const checked = qSpecDirectSchema.safeParse({
         workspace_id: body.workspace_id,
         brief: draft.brief,
@@ -75,6 +85,7 @@ export async function POST(request: Request) {
         source_task_id: body.source_task_id,
       });
       if (!checked.success) {
+        await recordAgentRun(admin, { ...ledger, usage, passed: false, summary: "Generated Q-SPEC failed validation" });
         throw new GeminiError("gemini_bad_output", `Generated Q-SPEC failed validation: ${z.prettifyError(checked.error)}`);
       }
       spec = { ...checked.data, brief: `${checked.data.brief}\n\nRequest: ${body.prompt}` };
@@ -98,7 +109,16 @@ export async function POST(request: Request) {
         })
         .select()
         .single();
-      if (!error) return NextResponse.json({ handoff: data, generated, auth: auth.via }, { status: 201 });
+      if (!error) {
+        if (usage) {
+          await recordAgentRun(admin, {
+            ...ledger,
+            usage,
+            summary: `${data.spec_code}: ${data.target_files.length} files, ${data.acceptance_criteria.length} criteria`,
+          });
+        }
+        return NextResponse.json({ handoff: data, generated, auth: auth.via }, { status: 201 });
+      }
       if (error.code !== UNIQUE_VIOLATION) throw new StrattError("handoff_insert_failed", error.message, 500);
       if (spec.spec_code) throw new StrattError("spec_code_taken", `${spec.spec_code} already exists.`, 409);
       // Another ticket claimed the generated number concurrently; pick the next one.

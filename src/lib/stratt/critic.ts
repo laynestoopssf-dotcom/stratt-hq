@@ -1,8 +1,10 @@
 import "server-only";
 import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { CRITIC_MODEL, generateJson } from "@/lib/gemini/client";
+import { CRITIC_MODEL, generateJson, usageOf, type GeminiUsage } from "@/lib/gemini/client";
 import { StrattError } from "@/lib/api/errors";
+import { SKILL_HEARTBEATS } from "@/lib/agents";
+import { recordAgentRun } from "./ledger";
 import { getSkill, type Skill } from "@/lib/skills/loader";
 import type { Database, Json, Tables } from "@/types/database";
 import type { CriticResult } from "./types";
@@ -35,8 +37,8 @@ const VERDICT_JSON_SCHEMA = {
 const BRAND_WALLS = `STRATT runs strictly separated ventures. Cross-brand bleed is an outside-business-activity (OBA) violation:
 - Stoops Spokane / The Bearded Agent: a licensed insurance agent's PUBLIC community brand. Top-of-funnel and partner handoff only. Never product solicitation, quotes, premiums, coverage, underwriting promises, or any personal data.
 - Centravity: independent B2B SaaS for agency owners. Must never imply carrier endorsement or reference the agent's insurance practice.
-- Bearded Apparel: lifestyle retail (apparel + cosmetic grooming). Zero insurance language and no reference to The Bearded Agent or Centravity.
-- Neon Safari and Little Blueberry: family content and books. Only Neon Safari -> Little Blueberry bridging is allowed.`;
+- Bearded Apparel: lifestyle retail (apparel + cosmetic grooming), currently PRE-LAUNCH: no store, orders, customers, reviews, or sales exist yet, so any claim that they do is a violation, and market numbers must be framed as estimates. Zero insurance language and no reference to The Bearded Agent or Centravity.
+- Neon Safari and Little Blueberry: family content and books. Only Neon Safari -> Little Blueberry bridging is allowed. Little Blueberry KDP packs must respect Amazon metadata limits and disclose AI-generated artwork; Layne approves artwork and performs the final KDP upload himself.`;
 
 const SSN_PATTERN = /\b\d{3}-\d{2}-\d{4}\b/;
 
@@ -88,8 +90,10 @@ function deterministicChecks(
         : {};
     for (const field of skill.output_fields) {
       const value = payload[field.name];
+      const tooLong = (text: unknown) => field.max_chars !== undefined && typeof text === "string" && text.length > field.max_chars;
       if (field.type === "string") {
         if (typeof value !== "string" || !value.trim()) violations.push(`Incomplete: "${field.name}" is missing or empty`);
+        else if (tooLong(value)) violations.push(`Limit: "${field.name}" exceeds ${field.max_chars} characters (${value.length})`);
       } else if (!Array.isArray(value) || value.length === 0) {
         violations.push(`Incomplete: "${field.name}" is missing or empty`);
       } else {
@@ -99,6 +103,13 @@ function deterministicChecks(
         if (field.max_items && value.length > field.max_items) {
           violations.push(`Incomplete: "${field.name}" allows at most ${field.max_items} items (has ${value.length})`);
         }
+        value.forEach((item, index) => {
+          if (tooLong(item)) {
+            violations.push(
+              `Limit: "${field.name}" item ${index + 1} exceeds ${field.max_chars} characters (${(item as string).length})`,
+            );
+          }
+        });
       }
     }
   }
@@ -180,17 +191,22 @@ export async function runCritic(
   const preflight = deterministicChecks(task, workspace, skill);
   const { system, prompt } = criticPrompts(task, workspace, criticCard, skill, preflight);
 
+  const ledger = { workspace_id: task.workspace_id, agent_card_id: criticCard?.id, task_id: taskId, run_type: "critic" } as const;
+
   let verdict: z.infer<typeof verdictSchema>;
+  let usage: GeminiUsage;
   try {
-    verdict = await generateJson({
+    ({ data: verdict, usage } = await generateJson({
       model: CRITIC_MODEL,
       system,
       prompt,
       jsonSchema: VERDICT_JSON_SCHEMA,
       schema: verdictSchema,
       temperature: 0.1,
-    });
+    }));
   } catch (err) {
+    const spent = usageOf(err);
+    if (spent) await recordAgentRun(admin, { ...ledger, usage: spent, summary: "Critic output unusable; no verdict recorded" });
     // Gemini was unreachable, not a verdict: restore the prior state instead of failing the mission.
     await admin
       .from("task_queue")
@@ -215,6 +231,24 @@ export async function runCritic(
     .update({ critic_passed: passed, critic_notes: notes, status: passed ? "awaiting_layne" : onFail })
     .eq("id", taskId);
   if (updateError) throw new StrattError("task_update_failed", updateError.message, 500);
+
+  await recordAgentRun(admin, {
+    ...ledger,
+    usage,
+    passed,
+    summary: `${passed ? "PASS" : "FAIL"} ${verdict.score.toFixed(2)} - ${violations[0] ?? verdict.notes}`,
+  });
+
+  const heartbeat = SKILL_HEARTBEATS[task.skill_name];
+  if (passed && heartbeat?.workspace === task.workspace_id) {
+    const now = new Date().toISOString();
+    // Best effort: a missed heal only means the watchdog shows the check as due.
+    await admin
+      .from("sla_heartbeats")
+      .update({ status: "ok", last_pass_at: now, last_checked_at: now })
+      .eq("workspace_id", heartbeat.workspace)
+      .eq("check_key", heartbeat.checkKey);
+  }
 
   return { task_id: taskId, passed, score: verdict.score, min_score: minScore, notes, violations };
 }

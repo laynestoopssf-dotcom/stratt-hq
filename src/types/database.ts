@@ -18,6 +18,7 @@ export type Database = {
         Row: {
           agent_key: string
           allowed_tools: string[]
+          autonomy_mode: string
           capabilities: string[]
           card: NonNullable<Json>
           created_at: string
@@ -34,6 +35,7 @@ export type Database = {
         Insert: {
           agent_key: string
           allowed_tools?: string[]
+          autonomy_mode?: string
           capabilities?: string[]
           card?: NonNullable<Json>
           created_at?: string
@@ -49,6 +51,7 @@ export type Database = {
         Update: {
           agent_key?: string
           allowed_tools?: string[]
+          autonomy_mode?: string
           capabilities?: string[]
           card?: NonNullable<Json>
           created_at?: string
@@ -64,6 +67,80 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "agent_cards_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      agent_runs: {
+        Row: {
+          agent_card_id: string | null
+          completion_tokens: number
+          created_at: string
+          duration_ms: number
+          estimated_cost_usd: number
+          id: string
+          model: string
+          passed: boolean | null
+          prompt_tokens: number
+          run_type: string
+          summary: string | null
+          task_id: string | null
+          total_tokens: number
+          workspace_id: Database["public"]["Enums"]["workspace_slug"]
+        }
+        ComputedFields: never
+        Insert: {
+          agent_card_id?: string | null
+          completion_tokens?: number
+          created_at?: string
+          duration_ms?: number
+          estimated_cost_usd?: number
+          id?: string
+          model: string
+          passed?: boolean | null
+          prompt_tokens?: number
+          run_type: string
+          summary?: string | null
+          task_id?: string | null
+          total_tokens?: number
+          workspace_id: Database["public"]["Enums"]["workspace_slug"]
+        }
+        Update: {
+          agent_card_id?: string | null
+          completion_tokens?: number
+          created_at?: string
+          duration_ms?: number
+          estimated_cost_usd?: number
+          id?: string
+          model?: string
+          passed?: boolean | null
+          prompt_tokens?: number
+          run_type?: string
+          summary?: string | null
+          task_id?: string | null
+          total_tokens?: number
+          workspace_id?: Database["public"]["Enums"]["workspace_slug"]
+        }
+        Relationships: [
+          {
+            foreignKeyName: "agent_runs_agent_card_id_fkey"
+            columns: ["agent_card_id"]
+            isOneToOne: false
+            referencedRelation: "agent_cards"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "agent_runs_task_id_fkey"
+            columns: ["task_id"]
+            isOneToOne: false
+            referencedRelation: "task_queue"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "agent_runs_workspace_id_fkey"
             columns: ["workspace_id"]
             isOneToOne: false
             referencedRelation: "workspaces"
@@ -314,6 +391,7 @@ export type Database = {
           description: string
           display_name: string
           id: Database["public"]["Enums"]["workspace_slug"]
+          operating_stage: string
           theme_accent: string
           updated_at: string
         }
@@ -326,6 +404,7 @@ export type Database = {
           description?: string
           display_name: string
           id: Database["public"]["Enums"]["workspace_slug"]
+          operating_stage?: string
           theme_accent: string
           updated_at?: string
         }
@@ -337,6 +416,7 @@ export type Database = {
           description?: string
           display_name?: string
           id?: Database["public"]["Enums"]["workspace_slug"]
+          operating_stage?: string
           theme_accent?: string
           updated_at?: string
         }

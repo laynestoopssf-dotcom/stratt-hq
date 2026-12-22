@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import { ORCHESTRATOR_MODEL, generateJson } from "@/lib/gemini/client";
+import { ORCHESTRATOR_MODEL, generateJson, type GeminiResult } from "@/lib/gemini/client";
 import type { Skill } from "@/lib/skills/loader";
 import type { Tables } from "@/types/database";
 
@@ -11,15 +11,18 @@ function draftSchemas(skill: Skill) {
   const properties: Record<string, unknown> = {};
 
   for (const field of skill.output_fields) {
+    const limit = field.max_chars
+      ? ` ${field.type === "string" ? "At most" : "Each item at most"} ${field.max_chars} characters.`
+      : "";
     if (field.type === "string") {
       shape[field.name] = z.string().min(1);
-      properties[field.name] = { type: "string", description: field.description };
+      properties[field.name] = { type: "string", description: field.description + limit };
     } else {
       shape[field.name] = z.array(z.string().min(1)).min(1);
       properties[field.name] = {
         type: "array",
         items: { type: "string" },
-        description: field.description,
+        description: field.description + limit,
         ...(field.min_items ? { minItems: field.min_items } : {}),
         ...(field.max_items ? { maxItems: field.max_items } : {}),
       };
@@ -42,7 +45,13 @@ type DraftInput = {
 };
 
 /** The workspace supervisor executes a SKILL.md playbook and returns its output fields. */
-export async function generateDraft({ skill, workspace, supervisor, directive, revision }: DraftInput): Promise<Draft> {
+export async function generateDraft({
+  skill,
+  workspace,
+  supervisor,
+  directive,
+  revision,
+}: DraftInput): Promise<GeminiResult<Draft>> {
   const { schema, jsonSchema } = draftSchemas(skill);
 
   const system = `You are ${supervisor?.name ?? `the ${workspace.display_name} Supervisor`} inside STRATT HQ.
@@ -73,7 +82,7 @@ ${JSON.stringify(revision.draft, null, 2)}
 Revise the draft so every violation is resolved, keeping what already worked.`
     : `CEO directive: ${directive}`;
 
-  return generateJson({
+  return generateJson<Draft>({
     model: ORCHESTRATOR_MODEL,
     system,
     prompt,

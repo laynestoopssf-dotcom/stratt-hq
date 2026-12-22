@@ -21,8 +21,16 @@ export function asObject(value: Json | undefined): Record<string, Json | undefin
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
 
-/** Marks an SLA check as passing now. The watchdog sweep re-breaches it once the threshold elapses again. */
-export async function healHeartbeat(admin: Admin, workspaceId: Workspace, checkKey: string) {
+/**
+ * Marks an SLA check as passing now. The watchdog sweep re-breaches it once the threshold elapses again.
+ * A missing check is a configuration error unless `optional` (then it returns null).
+ */
+export async function healHeartbeat(
+  admin: Admin,
+  workspaceId: Workspace,
+  checkKey: string,
+  { optional = false }: { optional?: boolean } = {},
+) {
   const now = new Date().toISOString();
   const { data, error } = await admin
     .from("sla_heartbeats")
@@ -32,7 +40,10 @@ export async function healHeartbeat(admin: Admin, workspaceId: Workspace, checkK
     .select("check_key, status, last_pass_at")
     .maybeSingle();
   if (error) throw new StrattError("heartbeat_update_failed", error.message, 500);
-  if (!data) throw new StrattError("heartbeat_missing", `No SLA heartbeat "${checkKey}" for ${workspaceId}.`, 500);
+  if (!data) {
+    if (optional) return null;
+    throw new StrattError("heartbeat_missing", `No SLA heartbeat "${checkKey}" for ${workspaceId}.`, 500);
+  }
   return data;
 }
 

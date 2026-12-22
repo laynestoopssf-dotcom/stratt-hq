@@ -10,7 +10,9 @@ export type LiveTable =
   | "pipeline_deals"
   | "sla_heartbeats"
   | "dev_handoffs"
-  | "agent_cards";
+  | "agent_cards"
+  | "agent_runs"
+  | "workspaces";
 
 type Options<T extends LiveTable> = {
   orderBy: keyof Tables<T> & string;

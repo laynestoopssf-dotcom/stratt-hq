@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import { ORCHESTRATOR_MODEL, generateJson } from "@/lib/gemini/client";
+import { ORCHESTRATOR_MODEL, generateJson, type GeminiUsage } from "@/lib/gemini/client";
 import { StrattError } from "@/lib/api/errors";
 import type { Skill } from "@/lib/skills/loader";
 import type { WorkspaceSlug } from "@/lib/workspaces";
@@ -9,6 +9,8 @@ export type RouteDecision = {
   skill: Skill;
   routed_by: "explicit" | "stratt_core";
   reason: string;
+  /** Present when Stratt Core called Gemini to decide. */
+  usage?: GeminiUsage;
 };
 
 type RouteInput = { directive: string; workspace_id?: WorkspaceSlug; skill_id?: string };
@@ -39,7 +41,7 @@ export async function routeDirective(input: RouteInput, skills: Skill[]): Promis
   }
 
   const ids = candidates.map((skill) => skill.skill_id);
-  const decision = await generateJson({
+  const { data: decision, usage } = await generateJson({
     model: ORCHESTRATOR_MODEL,
     temperature: 0,
     system: `You are Stratt Core, the router of a multi-venture command center. Pick the single playbook that best fits the CEO directive. Each venture is isolated; route by subject matter, never by convenience.`,
@@ -61,5 +63,5 @@ ${candidates
   });
 
   const skill = candidates.find((candidate) => candidate.skill_id === decision.skill_id)!;
-  return { skill, routed_by: "stratt_core", reason: decision.reason };
+  return { skill, routed_by: "stratt_core", reason: decision.reason, usage };
 }

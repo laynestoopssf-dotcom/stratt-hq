@@ -11,6 +11,8 @@ const outputFieldSchema = z.object({
   description: z.string().min(1),
   min_items: z.number().int().positive().optional(),
   max_items: z.number().int().positive().optional(),
+  /** Per-string limit (each item for string[]), enforced by the Critic's pre-flight. */
+  max_chars: z.number().int().positive().optional(),
 });
 
 const frontmatterSchema = z.object({
