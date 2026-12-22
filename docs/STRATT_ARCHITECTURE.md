@@ -76,7 +76,7 @@ flowchart TD
 ### Tier 3 — Execution
 - **`SKILL.md` workers:** playbooks under `skills/<workspace_id>/*.md`, loaded by the skill loader (Milestone 3). A worker can only be invoked by its own workspace's supervisor.
 - **Make.com webhooks:** outbound side effects (e.g. split-POD order routing) fire only after CEO approval.
-- **Q Engineering Relay:** Stratt writes engineering specs into `dev_handoffs`; Q (the engineering agent) reads them through `/api/q-relay` and reports progress back (`queued -> in_progress -> pr_open -> merged`).
+- **Q Engineering Relay:** Stratt writes engineering specs into `dev_handoffs`; Q (the engineering agent) reads them through the Supabase MCP or `/api/q-relay` and reports progress back (`queued -> in_progress -> pr_open -> merged`). See section 10.
 
 ## 4. Mission Board Task Lifecycle (`task_queue.status`)
 
@@ -116,7 +116,7 @@ The **critic gate** is enforced in the database: the `task_queue_critic_gate_chk
 - **Air-gapped vaults (`stoops_spokane`):** any `draft_payload` change resets `critic_passed` and moves `awaiting_layne`/`approved` back to `qc_review` (database trigger `task_queue_air_gap_recheck`). The Approval Drawer saves and immediately re-runs the Critic.
 - **Standard vaults:** edits keep the Critic verdict; the Approval Drawer offers **Re-run QC Critic** on demand.
 
-Models are configurable with `GEMINI_ORCHESTRATOR_MODEL` and `GEMINI_CRITIC_MODEL` (default `gemini-2.5-flash`).
+Models are configurable with `GEMINI_ORCHESTRATOR_MODEL` and `GEMINI_CRITIC_MODEL` (default `gemini-3.5-flash-lite`; `gemini-2.5-*` is closed to new API keys).
 
 ## 5. Compliance Walls
 
@@ -132,6 +132,7 @@ Each workspace's rules live in `workspaces.compliance_rules` (jsonb) so the Crit
 - **Forbidden:** policyholder PII (SSN, DOB, driver's license, health or medical history, VINs, beneficiary data) and any carrier, policy, premium, or quoting data.
 - **OBA / retail separation:** brand content must not solicit or quote insurance products. The Critic rejects drafts that blur the outside-business-activity line.
 - **Database enforcement:** the `pipeline_deals_stoops_air_gap_chk` constraint rejects `stoops_spokane` rows whose top-level `metadata` keys match a denylist (`ssn`, `dob`, `policy_number`, `carrier`, `premium`, `quote`, ...). The Critic is the second line of defense for nested or free-text leakage.
+- **Ingress enforcement:** `/api/webhooks/partner-intake` scans every nested key and string value before validation and answers `422 air_gap_violation` (reporting paths only, never values) for denylisted keys, SSN-shaped numbers, or any field beyond the four allowed ones. Nothing is written.
 - **Funnel:** two-track Partner Referral Intake. Once a referral is handed to a partner, STRATT stops tracking the individual.
 
 ### `neon_safari` — 3D Animal Shorts
@@ -161,6 +162,8 @@ Each workspace's rules live in `workspaces.compliance_rules` (jsonb) so the Crit
 
 All Realtime tables use `replica identity full`, so UPDATE and DELETE events carry the full previous row.
 
+Migration 005 adds `pipeline_deals.external_ref` (unique per `workspace_id, track`) so webhook replays update the same card, plus `dev_handoffs.brief` and `dev_handoffs.source_task_id`.
+
 ## 7. Security Model
 
 - **Row Level Security** is enabled on every table.
@@ -175,6 +178,7 @@ All Realtime tables use `replica identity full`, so UPDATE and DELETE events car
 
   There is intentionally no insert policy on `stratt_owners`, so no client can promote itself.
 - **`anon` role:** all table privileges are revoked. Nothing is readable without signing in.
+- **Inbound automation auth (`src/lib/webhooks/auth.ts`):** `/api/webhooks/*` accept `x-stratt-webhook-secret: <STRATT_WEBHOOK_SECRET>`; `/api/q-relay` accepts `Authorization: Bearer <Q_RELAY_SECRET>`. Both compare in constant time (SHA-256 digests + `timingSafeEqual`), and a presented-but-wrong secret never falls back to a session. Without a secret header, a signed-in owner session (`is_stratt_owner()`) is accepted, which is how the in-app simulator and drawers call these routes without secrets reaching the browser.
 - **Service role (`SUPABASE_SERVICE_ROLE_KEY`):** server-only. Used by API routes (dispatch, critic, webhooks, Q relay) and bypasses RLS. It must never be shipped to the browser or prefixed with `NEXT_PUBLIC_`.
 - **Realtime** `postgres_changes` subscriptions respect RLS, so only owners receive events.
 
@@ -185,3 +189,59 @@ All Realtime tables use `replica identity full`, so UPDATE and DELETE events car
 - `public.stratt_sla_sweep()` is pure SQL. It sets `status = 'breached'` when `last_pass_at` is missing or older than the threshold, otherwise `'ok'`, and stamps `last_checked_at`. It returns the number of breached checks.
 - `pg_cron` runs the sweep every 5 minutes (`cron.schedule('stratt-sla-sweep', '*/5 * * * *', ...)`). Because `sla_heartbeats` is in the Realtime publication, the Telemetry Bar updates live after each sweep.
 - No LLM is involved in pacing decisions.
+
+## 9. Inbound Webhooks (`/api/webhooks/*`)
+
+All bodies are Zod-validated (`src/lib/schemas/webhooks.ts`); malformed payloads return `400 invalid_payload`. Each route upserts a deal keyed by `external_ref`, so retries from Make.com are idempotent, and heals one SLA heartbeat (`status='ok'`, `last_pass_at=now()`).
+
+| Route | Vault | Payload | Effects |
+| --- | --- | --- | --- |
+| `stripe-merch` | `bearded_apparel` | `order_id`, `customer_name`, `amount_cents`, `items[]{sku, title, vendor_type: printify\|supliful, qty}` | Order card to `routed` (`stripe:<order_id>`), heals `order_routed_within_1h`, queues a self-care thank-you task in `qc_review` and runs the Critic after the response. Returns `printify_fulfillment[]` and `supliful_fulfillment[]` for Make.com. |
+| `cal` | `centravity` | `event: BOOKING_CREATED\|BOOKING_RESCHEDULED\|BOOKING_NO_SHOW`, `attendee_name`, `agency_name`, `email`, `scheduled_at` (ISO 8601) | Prospect (`cal:<email>`) to `demo_booked` or `demo_noshow` (never regresses `beta_50`/`full_mrr`), heals `demo_followup_within_24h`, queues a pre-call brief or no-show reschedule task once per event. |
+| `partner-intake` | `stoops_spokane` | strictly `contact_name`, `contact_channel: phone\|text\|email\|in_person\|social_dm`, `partner_name`, `general_topic` | Air-gap scan first (`422` on any violation, see section 5), then a warm referral card at `partner_intake`, heals `partner_intake_reply_within_4h`. |
+| `blueberry-optin` | `little_blueberry` | `reader_label` or `first_name`, `book_slug` (kebab-case), `bonus_pack_id` | One flywheel card per book + pack (`optin:<book>:<pack>`) advanced to `parent_optin` with `optin_count`, heals `qr_optin_digest_daily`. |
+
+Make.com example:
+
+```http
+POST /api/webhooks/stripe-merch
+x-stratt-webhook-secret: <STRATT_WEBHOOK_SECRET>
+Content-Type: application/json
+
+{"order_id":"cs_123","customer_name":"Marcus Hale","amount_cents":7400,
+ "items":[{"sku":"TEE-SUAYA-BLK-L","title":"Show Up As You Are Tee","vendor_type":"printify","qty":1},
+          {"sku":"OIL-CEDAR-30","title":"Cedar & Smoke Beard Oil","vendor_type":"supliful","qty":1}]}
+```
+
+The top-bar **Simulate Webhook** menu fires these same routes with the owner session.
+
+## 10. Stratt <-> Q Relay (`/api/q-relay` + Supabase MCP)
+
+`/api/q-relay` (Bearer `Q_RELAY_SECRET` or owner session):
+
+- `GET ?workspace_id=&status=` lists tickets, newest activity first.
+- `POST` creates a `queued` ticket in one of two modes:
+  - **Direct:** `{ workspace_id, target_files[], acceptance_criteria[], brief?, spec_code?, source_task_id? }`.
+  - **Prompt:** `{ workspace_id, prompt, source_task_id? }`. Stratt Core (Gemini) reads the request, the source Mission Board task, and the repo file index, then scopes `target_files` and testable `acceptance_criteria`.
+  - Paths must be repo-relative with no `..`. Spec codes auto-increment per vault (`Q-SPEC-CT|SS|NS|LB|BA-NNN`).
+- `PATCH { id | spec_code, status?, pr_url?, diff_summary? }`. `pr_open` and `merged` require an `https://` `pr_url` (`422` otherwise, also enforced by a CHECK constraint).
+
+The MCP loop:
+
+```mermaid
+sequenceDiagram
+  participant L as Layne (Flight Deck)
+  participant S as Stratt Core
+  participant DB as Supabase dev_handoffs
+  participant Q as Q in Cursor
+  L->>S: "Dispatch Q-SPEC to Cursor" (ApprovalDrawer) or "New Q-SPEC" (Relay drawer)
+  S->>DB: insert queued ticket (brief, target_files, acceptance_criteria)
+  L->>Q: paste "Copy Cursor MCP Command"
+  Q->>DB: Supabase MCP: read ticket, set in_progress
+  Q->>Q: implement scoped files, build + lint, open PR
+  Q->>DB: status pr_open + pr_url + diff_summary
+  DB-->>L: Realtime updates the Relay drawer
+  L->>DB: mark merged after review
+```
+
+Cursor connects through `.cursor/mcp.json` (see `.cursor/mcp.json.example`; the real file is gitignored).

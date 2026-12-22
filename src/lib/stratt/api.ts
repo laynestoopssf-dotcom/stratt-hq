@@ -1,12 +1,14 @@
 import type { ApiErrorBody } from "./types";
 
-export type ApiResult<T> = { ok: true; data: T } | { ok: false; code: string; message: string };
+export type ApiResult<T> =
+  | { ok: true; status: number; data: T }
+  | { ok: false; status: number; code: string; message: string; body: unknown };
 
-/** Browser helper for /api/stratt/* that normalizes error bodies into { code, message }. */
-export async function callStratt<T>(path: string, body?: unknown): Promise<ApiResult<T>> {
+/** Browser helper for STRATT API routes that normalizes error bodies into { code, message }. */
+export async function callStratt<T>(path: string, body?: unknown, method?: "POST" | "PATCH"): Promise<ApiResult<T>> {
   try {
     const response = await fetch(path, {
-      method: body === undefined ? "GET" : "POST",
+      method: body === undefined ? "GET" : (method ?? "POST"),
       headers: body === undefined ? undefined : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
@@ -15,13 +17,15 @@ export async function callStratt<T>(path: string, body?: unknown): Promise<ApiRe
       const error = (json as ApiErrorBody | null)?.error;
       return {
         ok: false,
+        status: response.status,
         code: error?.code ?? `http_${response.status}`,
         message: error?.message ?? response.statusText,
+        body: json,
       };
     }
-    return { ok: true, data: json as T };
+    return { ok: true, status: response.status, data: json as T };
   } catch (err) {
-    return { ok: false, code: "network", message: err instanceof Error ? err.message : "Network error" };
+    return { ok: false, status: 0, code: "network", message: err instanceof Error ? err.message : "Network error", body: null };
   }
 }
 
@@ -33,6 +37,9 @@ const ERROR_TITLES: Record<string, string> = {
   gemini_error: "Gemini request failed",
   unauthorized: "Session expired",
   forbidden: "Owner access required",
+  air_gap_violation: "Air-gap wall rejected the payload",
+  pr_url_required: "PR URL required",
+  spec_code_taken: "Spec code already exists",
   network: "Network error",
 };
 

@@ -3,6 +3,8 @@
 import { useState } from "react";
 import {
   CheckCircle2,
+  ClipboardCopy,
+  GitPullRequest,
   Loader2,
   RefreshCw,
   Save,
@@ -20,6 +22,7 @@ import { callStratt, strattErrorTitle } from "@/lib/stratt/api";
 import type { CriticResult } from "@/lib/stratt/types";
 import { WORKSPACES, humanize } from "@/lib/workspaces";
 import { shortId, timeAgo } from "@/lib/format";
+import { buildCursorCommand } from "@/lib/qRelay";
 import type { Json, Tables, TablesUpdate } from "@/types/database";
 import { TASK_STATUS_COLORS } from "./taskStatus";
 
@@ -30,12 +33,14 @@ type ApprovalDrawerProps = {
   onPatched: (id: string, patch: Partial<Tables<"task_queue">>) => void;
 };
 
-type Action = "save" | "approve" | "reject" | "critic" | null;
+type Action = "save" | "approve" | "reject" | "critic" | "qspec" | null;
 
 export function ApprovalDrawer({ task, supervisorName, onClose, onPatched }: ApprovalDrawerProps) {
   const toast = useToast();
   const [draftText, setDraftText] = useState<string | null>(null);
   const [pending, setPending] = useState<Action>(null);
+  const [qRequest, setQRequest] = useState<string | null>(null);
+  const [handoff, setHandoff] = useState<Tables<"dev_handoffs"> | null>(null);
 
   if (!task) return null;
 
@@ -121,6 +126,40 @@ export function ApprovalDrawer({ task, supervisorName, onClose, onPatched }: App
         title: action === "approve" ? "Mission approved" : "Mission rejected",
         body: task?.title,
       });
+    }
+  }
+
+  const qRequestText =
+    qRequest ?? `Build the product/engineering work needed to ship this mission in the ${workspace.label} vault: "${task.title}".`;
+
+  async function dispatchQSpec() {
+    if (!task) return;
+    setPending("qspec");
+    const result = await callStratt<{ handoff: Tables<"dev_handoffs"> }>("/api/q-relay", {
+      workspace_id: task.workspace_id,
+      prompt: qRequestText,
+      source_task_id: task.id,
+    });
+    setPending(null);
+    if (!result.ok) {
+      toast({ kind: "error", title: strattErrorTitle(result.code, "Q-SPEC dispatch failed"), body: result.message });
+      return;
+    }
+    setHandoff(result.data.handoff);
+    toast({
+      kind: "success",
+      title: `${result.data.handoff.spec_code} dispatched to Q`,
+      body: "Copy the Cursor MCP command below, or from the Stratt <-> Q Relay drawer.",
+    });
+  }
+
+  async function copyHandoffCommand() {
+    if (!handoff) return;
+    try {
+      await navigator.clipboard.writeText(buildCursorCommand(handoff));
+      toast({ kind: "info", title: "Cursor MCP command copied", body: handoff.spec_code });
+    } catch {
+      toast({ kind: "error", title: "Clipboard blocked", body: "Allow clipboard access for localhost and retry." });
     }
   }
 
@@ -250,6 +289,49 @@ export function ApprovalDrawer({ task, supervisorName, onClose, onPatched }: App
             }`}
           />
           {parseError && <p className="mt-1 text-[11px] text-signal-crimson">{parseError}</p>}
+        </section>
+
+        <section className="rounded-lg border border-signal-cyan/30 bg-signal-cyan/5 p-3">
+          <div className="mb-2 flex items-center gap-2">
+            <GitPullRequest className="h-4 w-4 text-signal-cyan" />
+            <span className="text-sm font-medium text-ink">Engineering handoff</span>
+            <span className="text-[11px] text-ink-faint">Stratt scopes a Q-SPEC for Cursor from this mission</span>
+          </div>
+          {handoff ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <code className="font-mono text-sm font-semibold text-signal-cyan">{handoff.spec_code}</code>
+              <span className="text-[11px] text-ink-dim">
+                queued with {handoff.target_files.length} target file(s), {handoff.acceptance_criteria.length} criteria
+              </span>
+              <button
+                type="button"
+                onClick={copyHandoffCommand}
+                className="ml-auto flex items-center gap-1.5 rounded-md border border-signal-cyan/40 px-2.5 py-1.5 text-[11px] font-medium text-signal-cyan transition hover:bg-signal-cyan/10"
+              >
+                <ClipboardCopy className="h-3.5 w-3.5" />
+                Copy Cursor MCP Command
+              </button>
+            </div>
+          ) : (
+            <>
+              <textarea
+                value={qRequestText}
+                onChange={(e) => setQRequest(e.target.value)}
+                rows={2}
+                disabled={busy}
+                className="w-full resize-y rounded-md border border-line bg-obsidian p-2 text-xs text-ink outline-none focus:border-signal-cyan/50"
+              />
+              <button
+                type="button"
+                disabled={busy || qRequestText.trim().length < 10}
+                onClick={dispatchQSpec}
+                className="mt-2 flex items-center gap-1.5 rounded-md bg-signal-cyan px-3 py-1.5 text-xs font-semibold text-obsidian transition hover:bg-signal-cyan/90 disabled:opacity-40"
+              >
+                {pending === "qspec" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <GitPullRequest className="h-3.5 w-3.5" />}
+                {pending === "qspec" ? "Stratt is scoping..." : "Dispatch Q-SPEC to Cursor"}
+              </button>
+            </>
+          )}
         </section>
 
         <section>

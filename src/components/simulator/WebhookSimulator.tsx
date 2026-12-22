@@ -1,0 +1,245 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Loader2, ShieldAlert, Zap } from "lucide-react";
+import { useToast } from "@/components/ui/Toast";
+import { callStratt } from "@/lib/stratt/api";
+import type {
+  BlueberryOptinPayload,
+  CalBookingPayload,
+  PartnerIntakePayload,
+  StripeMerchPayload,
+} from "@/lib/schemas/webhooks";
+import { WORKSPACES, type WorkspaceSlug } from "@/lib/workspaces";
+
+type Json = Record<string, unknown>;
+
+type Scenario = {
+  id: string;
+  label: string;
+  detail: string;
+  workspace: WorkspaceSlug;
+  endpoint: string;
+  expectStatus: 200 | 422;
+  payload: () => unknown;
+  summarize: (body: Json) => string;
+};
+
+const DEMO_EMAIL = "jordan.reyes@cascaderisk.example";
+
+function tomorrowAt(hour: number) {
+  const date = new Date();
+  date.setDate(date.getDate() + 1);
+  date.setHours(hour, 0, 0, 0);
+  return date.toISOString();
+}
+
+const sla = (body: Json) => {
+  const heartbeat = body.sla as { check_key?: string } | undefined;
+  return heartbeat?.check_key ? `SLA ${heartbeat.check_key} healed` : "";
+};
+
+const SCENARIOS: Scenario[] = [
+  {
+    id: "checkout",
+    label: "$74 Tee + Cedar Beard Oil Checkout",
+    detail: "stripe-merch: split Printify / Supliful",
+    workspace: "bearded_apparel",
+    endpoint: "/api/webhooks/stripe-merch",
+    expectStatus: 200,
+    payload: (): StripeMerchPayload => ({
+      order_id: `SIM-${Date.now().toString(36).toUpperCase()}`,
+      customer_name: "Marcus Hale",
+      amount_cents: 7400,
+      items: [
+        { sku: "TEE-SUAYA-BLK-L", title: "Show Up As You Are Tee", vendor_type: "printify", qty: 1 },
+        { sku: "OIL-CEDAR-30", title: "Cedar & Smoke Beard Oil 30ml", vendor_type: "supliful", qty: 1 },
+      ],
+    }),
+    summarize: (body) => {
+      const printify = (body.printify_fulfillment as unknown[] | undefined)?.length ?? 0;
+      const supliful = (body.supliful_fulfillment as unknown[] | undefined)?.length ?? 0;
+      return `Printify ${printify} / Supliful ${supliful}. ${sla(body)}. Thank-you task queued for the Critic.`;
+    },
+  },
+  {
+    id: "demo-booked",
+    label: "Cal.com Demo Booked",
+    detail: "cal: BOOKING_CREATED -> demo_booked",
+    workspace: "centravity",
+    endpoint: "/api/webhooks/cal",
+    expectStatus: 200,
+    payload: (): CalBookingPayload => ({
+      event: "BOOKING_CREATED",
+      attendee_name: "Jordan Reyes",
+      agency_name: "Cascade Risk Partners",
+      email: DEMO_EMAIL,
+      scheduled_at: tomorrowAt(10),
+    }),
+    summarize: (body) => `Prospect at ${body.stage}. ${sla(body)}. Pre-call brief queued.`,
+  },
+  {
+    id: "demo-noshow",
+    label: "Cal.com Demo No-Show",
+    detail: "cal: BOOKING_NO_SHOW -> demo_noshow",
+    workspace: "centravity",
+    endpoint: "/api/webhooks/cal",
+    expectStatus: 200,
+    payload: (): CalBookingPayload => ({
+      event: "BOOKING_NO_SHOW",
+      attendee_name: "Jordan Reyes",
+      agency_name: "Cascade Risk Partners",
+      email: DEMO_EMAIL,
+      scheduled_at: tomorrowAt(10),
+    }),
+    summarize: (body) => `Prospect at ${body.stage}. ${sla(body)}. Reschedule follow-up queued.`,
+  },
+  {
+    id: "partner-referral",
+    label: "Spokane Realtor Partner Referral",
+    detail: "partner-intake: 4 public fields only",
+    workspace: "stoops_spokane",
+    endpoint: "/api/webhooks/partner-intake",
+    expectStatus: 200,
+    payload: (): PartnerIntakePayload => ({
+      contact_name: "Dana K.",
+      contact_channel: "phone",
+      partner_name: "South Hill Realty Group",
+      general_topic: "New homeowner welcome intro",
+    }),
+    summarize: (body) => `Warm referral card at ${body.stage}. ${sla(body)}.`,
+  },
+  {
+    id: "air-gap-test",
+    label: "Blocked PII Air-Gap Test",
+    detail: "partner-intake with nested DOB / policy # / SSN",
+    workspace: "stoops_spokane",
+    endpoint: "/api/webhooks/partner-intake",
+    expectStatus: 422,
+    payload: () => ({
+      contact_name: "Dana K.",
+      contact_channel: "phone",
+      partner_name: "South Hill Realty Group",
+      general_topic: "Wants a quick home quote",
+      details: { dob: "1988-04-12", current_policy: { policy_number: "HO-55-1234" } },
+      notes: "SSN 123-45-6789",
+    }),
+    summarize: (body) => {
+      const findings = ((body.error as { findings?: { path: string }[] } | undefined)?.findings ?? []).map(
+        (finding) => finding.path,
+      );
+      return `Nothing stored. Blocked: ${findings.join(", ") || "unknown fields"}.`;
+    },
+  },
+  {
+    id: "blueberry-optin",
+    label: "Color Your Friends QR Bonus Opt-In",
+    detail: "blueberry-optin: reader flywheel",
+    workspace: "little_blueberry",
+    endpoint: "/api/webhooks/blueberry-optin",
+    expectStatus: 200,
+    payload: (): BlueberryOptinPayload => ({
+      first_name: "Priya",
+      book_slug: "color-your-friends",
+      bonus_pack_id: "cyf-coloring-pack-01",
+    }),
+    summarize: (body) => `Flywheel card at ${body.stage}, ${body.optin_count} opt-in(s). ${sla(body)}.`,
+  },
+];
+
+/** Owner-only: fires sample payloads through the real webhook routes using the browser session (no secrets). */
+export function WebhookSimulator() {
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [running, setRunning] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: MouseEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => event.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
+
+  async function fire(scenario: Scenario) {
+    setRunning(scenario.id);
+    const result = await callStratt<Json>(scenario.endpoint, scenario.payload());
+    setRunning(null);
+
+    const body = (result.ok ? result.data : result.body) as Json | null;
+    if (result.status === scenario.expectStatus && body) {
+      toast({
+        kind: "success",
+        title:
+          scenario.expectStatus === 422
+            ? "Air-gap wall held: 422 rejected"
+            : `${scenario.label}: 200 OK`,
+        body: scenario.summarize(body),
+      });
+      return;
+    }
+    toast({
+      kind: "error",
+      title: `${scenario.label}: HTTP ${result.status || "network error"}`,
+      body: result.ok ? `Expected ${scenario.expectStatus}.` : result.message,
+    });
+  }
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        className="flex items-center gap-2 rounded-md border border-line px-3 py-1.5 text-xs text-ink-dim transition hover:border-signal-gold/50 hover:text-signal-gold"
+      >
+        {running ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Zap className="h-3.5 w-3.5" />}
+        <span className="hidden lg:inline">Simulate Webhook</span>
+      </button>
+
+      {open && (
+        <div className="absolute right-0 top-full z-50 mt-2 w-80 rounded-lg border border-line bg-panel p-1.5 shadow-2xl shadow-black/60 animate-fade-in">
+          <p className="px-2 pb-1.5 pt-1 font-mono text-[10px] uppercase tracking-wider text-ink-faint">
+            Fires through live /api/webhooks/* as owner
+          </p>
+          {SCENARIOS.map((scenario) => {
+            const accent = WORKSPACES[scenario.workspace].accent;
+            return (
+              <button
+                key={scenario.id}
+                type="button"
+                disabled={running !== null}
+                onClick={() => fire(scenario)}
+                className="flex w-full items-start gap-2.5 rounded-md px-2 py-2 text-left transition hover:bg-panel-raised disabled:opacity-50"
+              >
+                {scenario.expectStatus === 422 ? (
+                  <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-signal-gold" />
+                ) : (
+                  <span className="mt-1 h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: accent }} />
+                )}
+                <span className="min-w-0 flex-1">
+                  <span className="block text-xs text-ink">{scenario.label}</span>
+                  <span className="block font-mono text-[10px] text-ink-faint">{scenario.detail}</span>
+                </span>
+                {running === scenario.id ? (
+                  <Loader2 className="mt-0.5 h-3.5 w-3.5 animate-spin text-ink-faint" />
+                ) : (
+                  <span className="font-mono text-[10px]" style={{ color: scenario.expectStatus === 422 ? "#f59e0b" : accent }}>
+                    {scenario.expectStatus}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

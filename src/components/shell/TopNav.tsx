@@ -7,6 +7,7 @@ import { GitPullRequest, LayoutDashboard, LogOut, Network, TrendingUp } from "lu
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { ExecutiveOrgDrawer } from "@/components/org/ExecutiveOrgDrawer";
 import { RelayDrawer } from "@/components/relay/RelayDrawer";
+import { WebhookSimulator } from "@/components/simulator/WebhookSimulator";
 
 const LINKS = [
   { href: "/", label: "Flight Deck", icon: LayoutDashboard },
@@ -63,6 +64,7 @@ export function TopNav({ email, isOwner }: { email: string; isOwner: boolean }) 
         <div className="ml-auto flex items-center gap-2">
           {isOwner && (
             <>
+              <WebhookSimulator />
               <button
                 type="button"
                 onClick={() => setPanel("org")}

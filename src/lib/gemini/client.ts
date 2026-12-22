@@ -2,8 +2,8 @@ import "server-only";
 import { ApiError, GoogleGenAI } from "@google/genai";
 import { z } from "zod";
 
-export const ORCHESTRATOR_MODEL = process.env.GEMINI_ORCHESTRATOR_MODEL || "gemini-2.5-flash";
-export const CRITIC_MODEL = process.env.GEMINI_CRITIC_MODEL || "gemini-2.5-flash";
+export const ORCHESTRATOR_MODEL = process.env.GEMINI_ORCHESTRATOR_MODEL || "gemini-3.5-flash-lite";
+export const CRITIC_MODEL = process.env.GEMINI_CRITIC_MODEL || "gemini-3.5-flash-lite";
 
 export type GeminiErrorCode =
   | "gemini_not_configured"

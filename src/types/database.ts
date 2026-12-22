@@ -74,10 +74,12 @@ export type Database = {
       dev_handoffs: {
         Row: {
           acceptance_criteria: string[]
+          brief: string
           created_at: string
           diff_summary: string | null
           id: string
           pr_url: string | null
+          source_task_id: string | null
           spec_code: string
           status: Database["public"]["Enums"]["handoff_status"]
           target_files: string[]
@@ -87,10 +89,12 @@ export type Database = {
         ComputedFields: never
         Insert: {
           acceptance_criteria?: string[]
+          brief?: string
           created_at?: string
           diff_summary?: string | null
           id?: string
           pr_url?: string | null
+          source_task_id?: string | null
           spec_code: string
           status?: Database["public"]["Enums"]["handoff_status"]
           target_files?: string[]
@@ -99,10 +103,12 @@ export type Database = {
         }
         Update: {
           acceptance_criteria?: string[]
+          brief?: string
           created_at?: string
           diff_summary?: string | null
           id?: string
           pr_url?: string | null
+          source_task_id?: string | null
           spec_code?: string
           status?: Database["public"]["Enums"]["handoff_status"]
           target_files?: string[]
@@ -110,6 +116,13 @@ export type Database = {
           workspace_id?: Database["public"]["Enums"]["workspace_slug"]
         }
         Relationships: [
+          {
+            foreignKeyName: "dev_handoffs_source_task_id_fkey"
+            columns: ["source_task_id"]
+            isOneToOne: false
+            referencedRelation: "task_queue"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "dev_handoffs_workspace_id_fkey"
             columns: ["workspace_id"]
@@ -123,6 +136,7 @@ export type Database = {
         Row: {
           created_at: string
           entity_name: string
+          external_ref: string | null
           id: string
           last_activity_at: string
           metadata: NonNullable<Json>
@@ -136,6 +150,7 @@ export type Database = {
         Insert: {
           created_at?: string
           entity_name: string
+          external_ref?: string | null
           id?: string
           last_activity_at?: string
           metadata?: NonNullable<Json>
@@ -148,6 +163,7 @@ export type Database = {
         Update: {
           created_at?: string
           entity_name?: string
+          external_ref?: string | null
           id?: string
           last_activity_at?: string
           metadata?: NonNullable<Json>

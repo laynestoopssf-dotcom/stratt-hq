@@ -82,5 +82,14 @@ export function useRealtimeTable<T extends LiveTable>(table: T, options: Options
     );
   }, []);
 
-  return { rows, loading, error, patchLocal };
+  const upsertLocal = useCallback((incoming: Row) => {
+    const incomingId = (incoming as Identified).id;
+    setRows((current) =>
+      current.some((row) => (row as Identified).id === incomingId)
+        ? current.map((row) => ((row as Identified).id === incomingId ? incoming : row))
+        : [incoming, ...current],
+    );
+  }, []);
+
+  return { rows, loading, error, patchLocal, upsertLocal };
 }
