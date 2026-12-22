@@ -16,12 +16,14 @@ type SkillChip = {
 
 type DirectiveBarProps = {
   busy: boolean;
+  /** During a Boardroom Call, directives are sent into the Live session instead of /api/stratt/dispatch. */
+  liveMode?: boolean;
   onDirective: (directive: Directive) => void;
   onError: (message: string) => void;
   onFocusChange: (focused: boolean) => void;
 };
 
-export function DirectiveBar({ busy, onDirective, onError, onFocusChange }: DirectiveBarProps) {
+export function DirectiveBar({ busy, liveMode = false, onDirective, onError, onFocusChange }: DirectiveBarProps) {
   const [text, setText] = useState("");
   const [target, setTarget] = useState<WorkspaceSlug | "auto">("auto");
   const [skills, setSkills] = useState<SkillChip[] | null>(null);
@@ -77,7 +79,13 @@ export function DirectiveBar({ busy, onDirective, onError, onFocusChange }: Dire
           onChange={(e) => setText(e.target.value)}
           onFocus={() => onFocusChange(true)}
           onBlur={() => onFocusChange(false)}
-          placeholder={busy ? "Stratt Core is working..." : "Issue a CEO directive to Stratt Core..."}
+          placeholder={
+            busy
+              ? "Stratt Core is working..."
+              : liveMode
+                ? "Type to Stratt on the call - she answers out loud..."
+                : "Issue a CEO directive to Stratt Core..."
+          }
           className="min-w-0 flex-1 bg-transparent px-2 py-1.5 text-sm text-ink outline-none placeholder:text-ink-faint disabled:opacity-60"
         />
         <button
@@ -86,7 +94,7 @@ export function DirectiveBar({ busy, onDirective, onError, onFocusChange }: Dire
           className="flex items-center gap-1.5 rounded-md bg-signal-emerald px-3 py-1.5 text-xs font-semibold text-obsidian transition hover:bg-signal-emerald/90 disabled:opacity-60"
         >
           {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CornerDownLeft className="h-3.5 w-3.5" />}
-          Dispatch
+          {liveMode ? "Say it" : "Dispatch"}
         </button>
       </form>
 

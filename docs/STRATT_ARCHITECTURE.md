@@ -245,3 +245,29 @@ sequenceDiagram
 ```
 
 Cursor connects through `.cursor/mcp.json` (see `.cursor/mcp.json.example`; the real file is gitignored).
+
+## 11. Phase 2A: Boardroom Call (Gemini Live, full duplex)
+
+```mermaid
+sequenceDiagram
+  participant B as Browser (JarvisPanel)
+  participant T as /api/stratt/live-token
+  participant G as Gemini Live (v1beta WebSocket)
+  B->>T: POST { voice, resume_handle? } (owner session cookie)
+  T->>T: requireOwner(), resolve live model, build persona + tools
+  T->>G: authTokens.create (uses 1, new session 2 min, expiry 30 min, liveConnectConstraints)
+  T-->>B: { token, model, voice, expiresAt } Cache-Control: no-store
+  B->>G: live.connect(model, token)
+  B->>G: mic PCM 16 kHz (sendRealtimeInput), typed text (sendClientContent)
+  G-->>B: PCM 24 kHz audio, transcripts, toolCall, interrupted, goAway
+  B->>B: run tool as the owner (Supabase RLS + /api routes)
+  B->>G: sendToolResponse
+```
+
+- **Ephemeral token:** `GEMINI_API_KEY` stays on the server. The whole `LiveConnectConfig` is locked into the token: the Stratt persona, the voice, the four tool declarations, both transcriptions, session resumption, and sliding-window context compression. The browser cannot change Stratt's instructions or tools, and a token opens exactly one session. Upstream errors are mapped to fixed messages.
+- **Model:** `GEMINI_LIVE_MODEL`, otherwise the first of `gemini-3.8-live`, `gemini-4-live`, `gemini-live-1`, and `gemini-live-2.5-flash-native-audio` whose `supportedActions` include `bidiGenerateContent` (resolved once per server process). The voice is `GEMINI_LIVE_VOICE` or the UI selector (`Aoede`, `Kore`, `Leda`, `Zephyr`).
+- **Capture (`src/lib/audio/micCapture.ts`):** the mic opens only after the socket is up, with echo cancellation, noise suppression, and auto gain. An `AudioWorklet` downmixes to mono, box-filters down to 16 kHz, converts to 16-bit LE PCM, and posts 40 ms chunks. Mute drops frames and sends `audioStreamEnd`; the session stays open.
+- **Playback (`src/lib/audio/pcmPlayer.ts`):** 24 kHz chunks become `AudioBufferSourceNode`s scheduled on a running cursor (gapless) through an output `AnalyserNode`. On `serverContent.interrupted`, every playing and queued source is stopped and the cursor resets (barge-in).
+- **Orb:** the per-frame meter derives the call state from real audio. Speaking is gold and driven by the output analyser, listening is emerald and driven by the mic analyser, and a running tool is cyan.
+- **Tools (`src/lib/live/tools.ts`):** they run in the browser as the signed-in owner with Zod-validated arguments. `get_cockpit_briefing` reads `sla_heartbeats`, `task_queue` (awaiting Layne), and `pipeline_deals` under RLS. `dispatch_mission` calls `/api/stratt/dispatch`, so the full drafter and Critic loop runs and the card appears on the board via Realtime. `decide_mission` updates only rows still in `awaiting_layne`; the database's critic gate still applies, and the persona must confirm the title out loud first. `dispatch_q_spec` calls `/api/q-relay`.
+- **Lifecycle:** `goAway` (about every 10 minutes) and dropped sockets tear down audio and show a toast. **Reconnect** mints a new token that carries the latest session-resumption handle, so the conversation continues.

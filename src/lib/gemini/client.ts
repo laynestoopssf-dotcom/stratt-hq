@@ -10,6 +10,7 @@ export type GeminiErrorCode =
   | "gemini_key_invalid"
   | "gemini_rate_limited"
   | "gemini_bad_output"
+  | "gemini_live_unavailable"
   | "gemini_error";
 
 export class GeminiError extends Error {
@@ -89,7 +90,7 @@ export async function generateJson<T>({
   return parsed.data;
 }
 
-function toGeminiError(err: unknown, model: string): GeminiError {
+export function toGeminiError(err: unknown, model: string): GeminiError {
   if (err instanceof GeminiError) return err;
   if (err instanceof ApiError) {
     if (err.status === 429) {

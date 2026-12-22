@@ -1,0 +1,51 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { requireOwner } from "@/lib/auth/requireOwner";
+import { apiError } from "@/lib/api/errors";
+import { GeminiError, isGeminiConfigured } from "@/lib/gemini/client";
+import { mintLiveToken } from "@/lib/gemini/live";
+import { DEFAULT_LIVE_VOICE, liveTokenRequestSchema, type LiveTokenResponse } from "@/lib/live/shared";
+
+const NO_STORE = { "Cache-Control": "no-store" };
+
+function noStore(response: NextResponse) {
+  response.headers.set("Cache-Control", "no-store");
+  return response;
+}
+
+/**
+ * POST /api/stratt/live-token { voice?, resume_handle? } -> a single-use Gemini Live ephemeral token for the
+ * signed-in owner. GEMINI_API_KEY never leaves the server; upstream error bodies are never forwarded.
+ */
+export async function POST(request: Request) {
+  const auth = await requireOwner();
+  if (!auth.ok) return noStore(auth.response);
+
+  const raw = await request.text();
+  let body: unknown = {};
+  try {
+    body = raw ? JSON.parse(raw) : {};
+  } catch {
+    return noStore(apiError(400, "invalid_request", "Body must be JSON."));
+  }
+  const parsed = liveTokenRequestSchema.safeParse(body);
+  if (!parsed.success) return noStore(apiError(400, "invalid_request", z.prettifyError(parsed.error)));
+
+  if (!isGeminiConfigured()) {
+    return noStore(apiError(503, "gemini_not_configured", "GEMINI_API_KEY is not set in .env.local."));
+  }
+
+  try {
+    const minted = await mintLiveToken({
+      voice: parsed.data.voice ?? process.env.GEMINI_LIVE_VOICE ?? DEFAULT_LIVE_VOICE,
+      resumeHandle: parsed.data.resume_handle,
+    });
+    return NextResponse.json(minted satisfies LiveTokenResponse, { headers: NO_STORE });
+  } catch (err) {
+    console.error("[live-token]", err);
+    if (err instanceof GeminiError && err.code !== "gemini_error") {
+      return noStore(apiError(err.status, err.code, err.message));
+    }
+    return noStore(apiError(502, "gemini_error", "Could not mint a Gemini Live session token."));
+  }
+}

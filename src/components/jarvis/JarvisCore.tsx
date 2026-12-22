@@ -15,9 +15,9 @@ type StateProfile = {
 
 const PROFILES: Record<JarvisState, StateProfile> = {
   idle: { color: [16, 185, 129], spin: 0.12, breathe: 0.025, wave: 0, jitter: 0 },
-  listening: { color: [6, 182, 212], spin: 0.18, breathe: 0.03, wave: 0.12, jitter: 0 },
-  routing: { color: [245, 158, 11], spin: 0.85, breathe: 0.02, wave: 0.04, jitter: 0 },
-  speaking: { color: [6, 182, 212], spin: 0.25, breathe: 0.04, wave: 0.22, jitter: 0 },
+  listening: { color: [16, 185, 129], spin: 0.18, breathe: 0.03, wave: 0.12, jitter: 0 },
+  routing: { color: [6, 182, 212], spin: 0.85, breathe: 0.02, wave: 0.04, jitter: 0 },
+  speaking: { color: [245, 158, 11], spin: 0.25, breathe: 0.04, wave: 0.22, jitter: 0 },
   alert: { color: [239, 68, 68], spin: 0.4, breathe: 0.07, wave: 0.06, jitter: 0.012 },
 };
 
@@ -41,16 +41,20 @@ function fibonacciSphere(count: number): Float32Array {
 type JarvisCoreProps = {
   state: JarvisState;
   levelRef: RefObject<number>;
+  /** True when levelRef carries real voice audio, which replaces the synthetic speaking pulse. */
+  liveAudio?: boolean;
   className?: string;
 };
 
-export function JarvisCore({ state, levelRef, className = "" }: JarvisCoreProps) {
+export function JarvisCore({ state, levelRef, liveAudio = false, className = "" }: JarvisCoreProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stateRef = useRef<JarvisState>(state);
+  const sourceRef = useRef({ levelRef, liveAudio });
 
   useEffect(() => {
     stateRef.current = state;
-  }, [state]);
+    sourceRef.current = { levelRef, liveAudio };
+  }, [state, levelRef, liveAudio]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -148,10 +152,13 @@ export function JarvisCore({ state, levelRef, className = "" }: JarvisCoreProps)
       }
       const rgb = `${color[0] | 0}, ${color[1] | 0}, ${color[2] | 0}`;
 
-      const mic = levelRef.current ?? 0;
+      const source = sourceRef.current;
+      const measured = source.levelRef.current ?? 0;
       const synthetic =
-        current === "speaking" ? 0.35 + 0.35 * Math.abs(Math.sin(time * 7.3) * Math.sin(time * 2.1)) : 0;
-      const level = Math.max(mic, synthetic);
+        current === "speaking" && !source.liveAudio
+          ? 0.35 + 0.35 * Math.abs(Math.sin(time * 7.3) * Math.sin(time * 2.1))
+          : 0;
+      const level = Math.max(measured, synthetic);
 
       if (!drag.active) {
         rotation.yawVelocity *= 0.94;
@@ -245,7 +252,7 @@ export function JarvisCore({ state, levelRef, className = "" }: JarvisCoreProps)
       canvas.removeEventListener("pointerup", onPointerUp);
       canvas.removeEventListener("pointercancel", onPointerUp);
     };
-  }, [levelRef]);
+  }, []);
 
   return (
     <canvas
