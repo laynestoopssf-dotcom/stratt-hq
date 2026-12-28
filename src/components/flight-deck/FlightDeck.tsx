@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { JarvisPanel } from "@/components/jarvis/JarvisPanel";
 import { MissionBoard } from "@/components/mission-board/MissionBoard";
 import { useRealtimeTable } from "@/hooks/useRealtimeTable";
+import { agentLabel } from "@/lib/agents";
 import { CommandSummary } from "./CommandSummary";
 
 export function FlightDeck() {
@@ -11,7 +12,7 @@ export function FlightDeck() {
   const agents = useRealtimeTable("agent_cards", { orderBy: "agent_key", realtime: false });
 
   const agentNames = useMemo(
-    () => new Map(agents.rows.map((agent) => [agent.id, agent.name])),
+    () => new Map(agents.rows.map((agent) => [agent.id, agentLabel(agent)])),
     [agents.rows],
   );
 

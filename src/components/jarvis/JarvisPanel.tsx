@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Mic, MicOff } from "lucide-react";
+import { MemoryDrawer } from "@/components/memory/MemoryDrawer";
 import { useToast } from "@/components/ui/Toast";
 import { useWakeLock } from "@/hooks/useWakeLock";
 import { WORKSPACES } from "@/lib/workspaces";
@@ -38,6 +39,7 @@ export function JarvisPanel() {
   const toast = useToast();
   const [state, setState] = useState<JarvisState>("idle");
   const [busy, setBusy] = useState(false);
+  const [memoryOpen, setMemoryOpen] = useState(false);
   const timersRef = useRef<number[]>([]);
   const audio = useAudioLevel();
   const call = useBoardroomCall();
@@ -192,7 +194,13 @@ export function JarvisPanel() {
         </div>
       </div>
 
-      <LiveTranscript entries={call.transcript} live={call.active} onClear={call.clearTranscript} />
+      <LiveTranscript
+        entries={call.transcript}
+        live={call.active}
+        onClear={call.clearTranscript}
+        onOpenMemory={() => setMemoryOpen(true)}
+      />
+      <MemoryDrawer open={memoryOpen} onClose={() => setMemoryOpen(false)} />
 
       <div className="relative border-t border-line bg-panel/80 p-3">
         <DirectiveBar

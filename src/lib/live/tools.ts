@@ -3,9 +3,16 @@ import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { callStratt } from "@/lib/stratt/api";
 import type { DispatchResult } from "@/lib/stratt/types";
 import type { Tables } from "@/types/database";
-import { DEPARTMENT_BADGES, runsInWindow, summarizeRuns, type RunStats } from "@/lib/agents";
+import { DEPARTMENT_BADGES, agentLabel, runsInWindow, summarizeRuns, type RunStats } from "@/lib/agents";
 import { WORKSPACE_ORDER, type WorkspaceSlug } from "@/lib/workspaces";
-import { LIVE_TOOL_NAMES, liveToolArgs, type LiveToolName } from "./shared";
+import {
+  LIVE_TOOL_NAMES,
+  isServerTool,
+  liveToolArgs,
+  type LiveToolName,
+  type ServerToolName,
+  type VoiceToolResponse,
+} from "./shared";
 
 export type ToolOutcome = { ok: true; output: Record<string, unknown>; summary: string } | { ok: false; error: string };
 
@@ -30,7 +37,7 @@ function speakableStats(stats: RunStats) {
 /** Agent cards, operating stages, and recent runs for one vault or all five, read as the owner. */
 async function loadWorkforce(workspace_id?: WorkspaceSlug) {
   const supabase = getSupabaseBrowserClient();
-  let cards = supabase.from("agent_cards").select("id, workspace_id, role, name, autonomy_mode, is_active");
+  let cards = supabase.from("agent_cards").select("id, workspace_id, role, name, role_title, autonomy_mode, is_active");
   let stages = supabase.from("workspaces").select("id, operating_stage");
   let runs = supabase.from("agent_runs").select(RUN_COLUMNS);
   if (workspace_id) {
@@ -77,11 +84,11 @@ async function getAgentWorkforce({ workspace_id }: z.infer<typeof liveToolArgs.g
       workspace_id: vault,
       operating_stage: stages.get(vault) ?? null,
       badge: DEPARTMENT_BADGES[vault],
-      agents: members.map((card) => {
+        agents: members.map((card) => {
         const mine = runs.filter((run) => run.agent_card_id === card.id);
         const all = summarizeRuns(mine);
         return {
-          name: card.name,
+          name: agentLabel(card),
           role: card.role,
           autonomy_mode: card.autonomy_mode,
           active: card.is_active,
@@ -276,6 +283,13 @@ async function dispatchQSpec(args: z.infer<typeof liveToolArgs.dispatch_q_spec>)
   };
 }
 
+/** Write and recall tools run server-side (embeddings, service-role writes, Resend); see /api/stratt/voice-tools. */
+async function runServerTool(name: ServerToolName, rawArgs: unknown): Promise<ToolOutcome> {
+  const result = await callStratt<VoiceToolResponse>("/api/stratt/voice-tools", { tool: name, args: rawArgs ?? {} });
+  if (!result.ok) return fail(`${result.code}: ${result.message}`);
+  return { ok: true, output: result.data.output, summary: result.data.summary };
+}
+
 export function isLiveTool(name: string | undefined): name is LiveToolName {
   return (LIVE_TOOL_NAMES as readonly string[]).includes(name ?? "");
 }
@@ -284,6 +298,7 @@ export function isLiveTool(name: string | undefined): name is LiveToolName {
 export async function executeLiveTool(name: string | undefined, rawArgs: unknown): Promise<ToolOutcome> {
   if (!isLiveTool(name)) return fail(`Unknown tool "${name}".`);
   try {
+    if (isServerTool(name)) return await runServerTool(name, rawArgs);
     switch (name) {
       case "get_cockpit_briefing": {
         const args = liveToolArgs.get_cockpit_briefing.safeParse(rawArgs ?? {});

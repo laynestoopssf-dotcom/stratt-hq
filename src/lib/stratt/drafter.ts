@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { ORCHESTRATOR_MODEL, generateJson, type GeminiResult } from "@/lib/gemini/client";
+import { hasCustomName } from "@/lib/agents";
 import type { Skill } from "@/lib/skills/loader";
 import type { Tables } from "@/types/database";
 
@@ -57,7 +58,12 @@ export async function generateDraft({
 }: DraftInput): Promise<GeminiResult<Draft>> {
   const { schema, jsonSchema } = draftSchemas(skill);
 
-  const system = `You are ${supervisor?.name ?? `the ${workspace.display_name} Supervisor`} inside STRATT HQ.
+  const identity = !supervisor
+    ? `the ${workspace.display_name} Supervisor`
+    : hasCustomName(supervisor)
+      ? `${supervisor.name}, the ${supervisor.role_title},`
+      : `the ${supervisor.role_title}`;
+  const system = `You are ${identity} inside STRATT HQ.
 ${supervisor?.description ?? ""}
 
 Execute the playbook below exactly and return only its output fields.

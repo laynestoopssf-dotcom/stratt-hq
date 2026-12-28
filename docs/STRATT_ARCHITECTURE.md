@@ -585,3 +585,106 @@ Make arrays are 1-indexed, so `attendees[1]` is the first attendee. Add an "Agen
 - **Send:** step 2 first gave 409 `step_out_of_order`. The dry-run step 1 moved the card to `sequence_active`, the mission to `approved`, and steps 2/3 to `ready_to_send`, with step 2 due Fri Dec 25 and step 3 due Thu Dec 31. Re-sending gave 409 `already_sent`. Re-ingesting kept `sequence_active`.
 - **Cal.com:** a native `BOOKING_CREATED` with the same email in uppercase matched by email and moved the card to `demo_booked`. Steps 2 and 3 were suppressed, so sending step 2 gave 409 `already_booked`. The pre-call brief passed the Critic at 0.98 in about 8s with all five sections. A replay was deduped, a cleared no-show was ignored, and an unknown uid with no email gave 422. One card per email throughout.
 - **Rename and voice:** the UI shows "Stoops Insurance" on desktop and "Stoops Ins." on the iPhone pills, with no "Stoops Spokane" in the built bundle. `/api/stratt/live-token` still mints.
+
+## 16. Phase 2F: Persistent Boardroom Call Memory, Hybrid Recall, Agent Names, In-Call Write Tools
+
+### Embeddings (`src/lib/gemini/embeddings.ts`, `vector.ts`)
+- **Model:** `GEMINI_EMBEDDING_MODEL` if set. Otherwise `models.list()` picks the first model with `embedContent` from `gemini-embedding-001`, `gemini-embedding-2`, then `text-embedding-004`. On this key, `gemini-embedding-001` and `gemini-embedding-2` are available; `text-embedding-004` returns 404.
+- **Vectors:** always `outputDimensionality: 768`, then L2-normalized (`v[i] / Math.hypot(...v)`). Truncated `gemini-embedding-001` output measured a norm of 0.59 before normalization; stored vectors measure 1.000000.
+- **Task type:** `taskType` is `RETRIEVAL_DOCUMENT` for stored text and `RETRIEVAL_QUERY` for searches, and is omitted for `gemini-embedding-2`.
+- **Failure:** `embedText()` never throws. An 8 s timeout or an error returns a `null` embedding; the row is still written and recall falls back to full text.
+- **Pricing:** `GEMINI_EMBEDDING_RATES_PER_M` and `estimateEmbeddingCostUsd()` in `pricing.ts`.
+
+### Migration 009 (`009_voice_memory_pgvector_and_tools.sql`)
+- **pgvector:** `create extension vector with schema extensions` (0.8.2).
+- **`agent_cards.role_title`:** an immutable functional title, enforced by the `protect_agent_role_title` trigger, which raises on any change. `name` keeps its meaning as the display name: it equals `role_title` until Layne names the agent, and clearing it falls back to `role_title`. Critic titles were normalized from "Adversarial QC Critic - X" to "X QC Critic". The UI and voice render `agentLabel()`: "Marcus · Centravity Supervisor", or just the role title.
+- **`stratt_memories`:**
+  - Columns: `workspace_id` (null means all ventures), `category` (`directive | preference | decision | roster | context`), `memory_key` (slug), `content` (at most 2000 characters), `is_pinned`, `is_active`, `source` (`voice_call | manual_ui | call_digest`), `embedding vector(768)`, and a generated `fts` over key plus content.
+  - One active row per (vault or global, `memory_key`). This is enforced by two partial unique indexes, because an enum-to-text `coalesce` isn't immutable.
+  - Indexes: HNSW (cosine) on `embedding` and GIN on `fts`.
+- **`voice_call_logs`:**
+  - One row per call, unique on `session_key`.
+  - Columns: `voice_name`, `started_at`, `ended_at`, `duration_seconds`, `workspaces_touched[]`, and jsonb `tool_actions`, `summary_bullets`, `decisions`, `follow_ups`.
+  - Also `summary_text`, `transcript_excerpt` (PII-scrubbed, at most 24,000 characters), `embedding`, and a generated `fts`.
+  - Indexes: HNSW and GIN.
+- **`search_stratt_memory(query_text, query_embedding?, filter_workspace?, match_count = 8)`:**
+  - `security invoker`, with every source gated by `is_stratt_owner()`, so the service role gets zero rows.
+  - Computes Reciprocal Rank Fusion, `1/(60 + rank)`, over the cosine-distance order and the `ts_rank_cd(fts, websearch_to_tsquery(...))` order. It searches active memories (vault plus global when filtered) and call digests (filtered by `workspaces_touched`).
+  - With no embedding, an escaped `ILIKE` substring pass takes the vector-side rank.
+  - Returns `source_type, record_id, workspace_id, title_or_category, snippet, created_at, rrf_score, semantic_rank, keyword_rank`. `semantic_rank` holds the substring rank in fallback mode.
+- **Ledger:** the `agent_runs` run type `call_digest` was added.
+- **Access:** same model as 007/008. Owner-only RLS; select/insert/update/delete for `authenticated` and `service_role`; no truncate; nothing for `anon`. The `set_updated_at` trigger is attached, and both tables are in `supabase_realtime` with replica identity full.
+
+### Call lifecycle and digest
+- **Session key:** "Start Boardroom Call" mints one `session_key` and drops a transcript marker. Reconnects after Gemini's roughly 10-minute rotation keep both, so a resumed call is still one digest. The transcript strip now holds 600 entries.
+- **When a digest is written:**
+  - **End Call:** after a 250 ms flush, `POST /api/stratt/call-summary` with every turn since the marker plus the tool badges. The toast reads "Call digest saved", with a bullet count and memories updated.
+  - **Unexpected socket close:** a checkpoint post.
+  - **`pagehide`:** a `fetch(..., { keepalive: true })` checkpoint, with the oldest turns trimmed to fit the 64 KB keepalive limit.
+  - Checkpoints only post when the transcript changed. Every post upserts on `session_key`, so they converge to one row.
+- **`/api/stratt/call-summary`** (owner-gated, zod):
+  - Calls with fewer than 2 meaningful turns return `{ saved: false, skipped: "too_short" }`.
+  - Turns are scrubbed with `scrubPii()` (SSN, card numbers, DOB, policy/claim/quote ids, VIN, license numbers).
+  - `gemini-3.5-flash-lite` structured JSON produces 3–5 `summary_bullets`, `decisions`, `follow_ups`, `workspaces_touched`, and `extracted_standing_memories`. The prompt lists existing memories so updates reuse their `memory_key`.
+  - `summary_text` is embedded and the log upserted. Extracted memories are upserted with `source = call_digest`; air-gap rejects are skipped. Cost is logged as `call_digest`.
+  - If Gemini fails, the transcript is still saved (`digest: false`).
+- **Preload:** `/api/stratt/live-token` runs `loadContinuityBlock()` before minting. It adds an "Executive Continuity & Roster" block to the server-locked system instruction: all 10 agents (display name, role title, autonomy), up to 25 pinned active memories, and the 5 latest digests (bullets, decisions, follow-ups). The response adds `continuity: { agents, memories, recent_calls }`, shown in the strip as "Continuity loaded: …". If the load fails, the block is empty and the call still starts.
+
+### Live tools (13 total: the 6 existing plus 7 new)
+The new tools run server-side through `POST /api/stratt/voice-tools { tool, args }`:
+- The route is owner-gated. Writes use the service-role client after `requireOwner()`; recall uses the owner session so the RPC gate applies.
+- Args are re-validated with the same zod schemas (`liveToolArgs`). Errors come back as `code: message` for Stratt to explain.
+
+| Tool | Behavior |
+| --- | --- |
+| `remember_executive_note` | Upserts a standing memory, embedded as a document. |
+| `search_stratt_memory` | Embeds the query (`RETRIEVAL_QUERY`) and runs the RRF RPC. |
+| `update_agent_profile` | Sets a custom name (or `"none"` to reset) and/or the department autonomy mode (both cards, matching `/agents`). |
+| `update_brand_wiki` | Two-step. `append_section` (inserts into an existing heading or appends one) or `replace_snippet` (exact, unique text). |
+| `manage_pipeline_deal` | Stage (validated against the deal's track by key or label), `value_usd`, and appended notes (last 50). Moving a Centravity card past cold outreach suppresses unsent steps. |
+| `send_approved_outreach` | Two-step. Reuses the Phase 2E sender (`src/lib/centravity/sender.ts`, now shared with `/api/stratt/send-outreach`): Critic gate, booked/suppressed/sent, step order, OBA forbidden terms, daily cap, dry run. |
+| `promote_to_kdp_studio` | Idempotent. Takes a uuid, or a title search over Little Blueberry `kdp_book_production_pack` missions, and calls `createKdpProject()` (`src/lib/kdp/promote.ts`, shared with `/api/stratt/kdp-project`) to create the project and its 48 plates. |
+
+**Two-step confirmation**
+- `confirmed: false` returns `{ requires_verbal_confirmation, read_back, preview, confirmation_token }` and writes nothing.
+- The token is an HMAC with a 10-minute lifetime, bound to the exact canonicalized action. For wikis it is also bound to the wiki's `updated_at`; for outreach it is bound to the outreach row, step, subject, and recipient.
+- `confirmed: true` with a missing, stale, or mismatched token returns a fresh preview instead of writing. A replayed token after a successful write is rejected.
+- The persona requires reading `read_back` aloud and hearing an explicit yes.
+
+**Guards**
+- **PII:** SSN and card-number patterns are refused for memories, wiki edits, and deal notes in every vault (`pii_blocked`, 422).
+- **Stoops air-gap (`stoops_spokane`):** policy numbers, DOB, VIN or license numbers, and quote or premium amounts are refused in memories, wiki edits, and deal notes (`air_gap_violation`, 422).
+- **Wiki guardrails:**
+  - `replace_snippet` can't touch a guardrail line: air-gap, PII, carrier, quote, premium, OBA, compliance, endorse, never, do not, prohibit, or forbidden.
+  - Text that loosens a rule ("may collect policy numbers…", "the air-gap no longer applies") is refused in every vault (`guardrail_protected`, 422).
+  - Guardrails can only be edited by hand in the Wikis drawer.
+
+### UI
+- **Memory drawer** (`src/components/memory/MemoryDrawer.tsx`): opened from the header **Memory** button or the **Memory** link in the Live Transcript strip. A right slide-over on desktop, a bottom sheet on phones.
+  - **Call Digests:** date, duration, voice, vault badges, bullets, decisions, follow-ups, tool badges, and an expandable transcript. Updates live via Realtime.
+  - **Standing Memory:**
+    - Hybrid Recall Search (350 ms debounce, showing semantic/keyword ranks and RRF score).
+    - Add (category, scope, pin), inline edit (re-embeds), pin/unpin, and archive/restore.
+  - Inputs are 16px on phones.
+- **Agent names:** `AgentNameEditor` adds an inline rename (pencil, 16px phone input, reset to role title) on the `/agents` cards and in the Executive Org drawer. The Supervisor drafter now introduces itself as "Marcus, the Centravity Supervisor". The phone header hides the wordmark below 390px so all six icon targets fit at 375px.
+
+### Verified (`next start` on :3107)
+- **Migration 009:** applied. Extension `vector 0.8.2@extensions`; both tables have RLS, replica identity full, realtime, and no `anon` grants (TRUNCATE is held only by the `postgres` owner). The `role_title` backfill covers all 10 cards. Changing `role_title` via the service role raises "agent_cards.role_title is immutable".
+- **Embeddings:** stored vectors have 768 dims and norm 1.000000. Re-posting the same `memory_key` updated in place (one row).
+- **RRF:**
+  - Semantic paraphrase: "how much do agencies pay during the early access program?" ranked the "$75 capped beta" memory #1 on the semantic list alone, with no keyword hit.
+  - Exact acronym: "OBA" ranked the OBA memory #1 on both lists (0.0328 against about 0.016 for the rest).
+  - Fallbacks without an embedding: full-text ("pastel") and substring ("Print"). The service-role RPC returned 0 rows.
+- **Rename:** `update_agent_profile` produced "Marcus · Centravity Supervisor" and live-token still minted (10 agents preloaded). `custom_name: "none"` restored the role title; "R2-D2" gave 422.
+- **Digest:**
+  - Too-short calls were skipped. A checkpoint plus the final post produced 1 row, 372 s, vaults `centravity, neon_safari, little_blueberry`.
+  - 4 bullets, the "pause Neon Safari uploads" decision, and the Snowy Owl follow-up were captured. The SSN was scrubbed from the excerpt, and the "text summary after booked demos" standing memory was auto-extracted.
+  - The digest was recallable by paraphrase, and live-token then reported `recent_calls: 1`.
+- **Two-step tools:**
+  - **`update_brand_wiki`:** `confirmed: false`, `confirmed: true` without a token, and a token with changed args all left the wiki byte-identical. The valid token wrote once; replaying it returned a preview, with one section in the wiki.
+  - **Stoops guardrails:** replacing a guardrail line, appending "may collect policy numbers", and appending a quoted premium each gave 422.
+  - **`send_approved_outreach`:** the preview read back the agency, contact, email, step, and subject; rows were unchanged without a token. The valid token sent a dry-run step 1, moving the card to `sequence_active` with step 2 due in 3 business days. Step 3 then gave 409 `step_out_of_order`.
+- **Pipeline and KDP:**
+  - `manage_pipeline_deal`: an invalid stage gave 422 listing the valid stages. `$900` plus a note was applied. "Demo Booked" (by label) suppressed steps 2 and 3. A Stoops note with a policy number gave 422.
+  - `promote_to_kdp_studio`: an existing pack returned `created: false`; a new pack created a project with 48 plates, and repeating it by uuid returned the same project (deleted afterward).
+- **Cleanup:** all test memories, call logs, the test prospect, and the test project were deleted; `agent_runs` ledger rows were kept. `npm run lint` and `npm run build` pass.

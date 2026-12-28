@@ -17,19 +17,24 @@ export type LiveTable =
   | "kdp_royalty_entries"
   | "kdp_book_projects"
   | "kdp_book_plates"
-  | "outreach_emails";
+  | "outreach_emails"
+  | "stratt_memories"
+  | "voice_call_logs";
 
 type Options<T extends LiveTable> = {
   orderBy: keyof Tables<T> & string;
   ascending?: boolean;
   realtime?: boolean;
+  /** Initial select list; defaults to every column. Realtime payloads always carry the full row. */
+  columns?: string;
+  limit?: number;
 };
 
 type Identified = { id: string };
 
 export function useRealtimeTable<T extends LiveTable>(table: T, options: Options<T>) {
   type Row = Tables<T>;
-  const { orderBy, ascending = false, realtime = true } = options;
+  const { orderBy, ascending = false, realtime = true, columns = "*", limit } = options;
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -38,16 +43,13 @@ export function useRealtimeTable<T extends LiveTable>(table: T, options: Options
     const supabase = getSupabaseBrowserClient();
     let cancelled = false;
 
-    supabase
-      .from(table)
-      .select("*")
-      .order(orderBy, { ascending })
-      .then(({ data, error: queryError }) => {
-        if (cancelled) return;
-        if (queryError) setError(queryError.message);
-        else setRows((data ?? []) as unknown as Row[]);
-        setLoading(false);
-      });
+    const query = supabase.from(table).select(columns).order(orderBy, { ascending });
+    (limit ? query.limit(limit) : query).then(({ data, error: queryError }) => {
+      if (cancelled) return;
+      if (queryError) setError(queryError.message);
+      else setRows((data ?? []) as unknown as Row[]);
+      setLoading(false);
+    });
 
     if (!realtime) {
       return () => {
@@ -81,7 +83,7 @@ export function useRealtimeTable<T extends LiveTable>(table: T, options: Options
       cancelled = true;
       supabase.removeChannel(channel);
     };
-  }, [table, orderBy, ascending, realtime]);
+  }, [table, orderBy, ascending, realtime, columns, limit]);
 
   const patchLocal = useCallback((id: string, patch: Partial<Row>) => {
     setRows((current) =>

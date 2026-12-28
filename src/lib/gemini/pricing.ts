@@ -22,6 +22,12 @@ export const GEMINI_IMAGE_RATES_PER_M: Record<string, { input: number; text_outp
   "gemini-3.1-flash-lite-image": { input: 0.1, text_output: 0.4, image_output: 30 },
 };
 
+/** Embedding models bill input tokens only. */
+export const GEMINI_EMBEDDING_RATES_PER_M: Record<string, { input: number }> = {
+  "gemini-embedding-001": { input: 0.15 },
+  "gemini-embedding-2": { input: 0.2 },
+};
+
 /** Unknown models are costed at the mid-tier rate rather than zero so spend is never understated. */
 const FALLBACK_RATE = GEMINI_RATES_PER_M["gemini-3.5-flash"];
 const FALLBACK_IMAGE_RATE = GEMINI_IMAGE_RATES_PER_M["gemini-nano-banana-3"];
@@ -36,6 +42,11 @@ export function rateFor(model: string) {
 export function estimateCostUsd(model: string, promptTokens: number, completionTokens: number): number {
   const rate = rateFor(model);
   return round6((promptTokens * rate.input + completionTokens * rate.output) / 1_000_000);
+}
+
+export function estimateEmbeddingCostUsd(model: string, inputTokens: number): number {
+  const rate = GEMINI_EMBEDDING_RATES_PER_M[bare(model)] ?? GEMINI_EMBEDDING_RATES_PER_M["gemini-embedding-2"];
+  return round6((inputTokens * rate.input) / 1_000_000);
 }
 
 export function estimateImageCostUsd(

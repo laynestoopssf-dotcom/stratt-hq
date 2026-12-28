@@ -3,8 +3,9 @@
 import { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { BookMarked, GitPullRequest, LogOut, Network } from "lucide-react";
+import { BookMarked, Brain, GitPullRequest, LogOut, Network } from "lucide-react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { MemoryDrawer } from "@/components/memory/MemoryDrawer";
 import { ExecutiveOrgDrawer } from "@/components/org/ExecutiveOrgDrawer";
 import { RelayDrawer } from "@/components/relay/RelayDrawer";
 import { WebhookSimulator } from "@/components/simulator/WebhookSimulator";
@@ -19,7 +20,7 @@ const TRIGGER =
 export function TopNav({ email, isOwner }: { email: string; isOwner: boolean }) {
   const pathname = usePathname();
   const router = useRouter();
-  const [panel, setPanel] = useState<"org" | "relay" | "wikis" | null>(null);
+  const [panel, setPanel] = useState<"org" | "relay" | "wikis" | "memory" | null>(null);
 
   async function signOut() {
     await getSupabaseBrowserClient().auth.signOut();
@@ -36,7 +37,7 @@ export function TopNav({ email, isOwner }: { email: string; isOwner: boolean }) 
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-signal-emerald opacity-60" />
               <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-signal-emerald" />
             </span>
-            <span className="font-mono text-[11px] font-semibold tracking-[0.2em] text-ink max-[359px]:hidden sm:text-sm sm:tracking-[0.3em]">
+            <span className="font-mono text-[11px] font-semibold tracking-[0.2em] text-ink max-[389px]:hidden sm:text-sm sm:tracking-[0.3em]">
               STRATT HQ
             </span>
             <span className="hidden font-mono text-[10px] tracking-widest text-ink-faint 2xl:inline">FLIGHT DECK v1.0</span>
@@ -69,6 +70,15 @@ export function TopNav({ email, isOwner }: { email: string; isOwner: boolean }) 
             {isOwner && (
               <>
                 <WebhookSimulator />
+                <button
+                  type="button"
+                  onClick={() => setPanel("memory")}
+                  aria-label="Executive Memory"
+                  className={`${TRIGGER} hover:border-signal-indigo/50 hover:text-signal-indigo`}
+                >
+                  <Brain className="h-4 w-4 md:h-3.5 md:w-3.5" />
+                  <span className="hidden xl:inline">Memory</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setPanel("wikis")}
@@ -116,6 +126,7 @@ export function TopNav({ email, isOwner }: { email: string; isOwner: boolean }) 
       <ExecutiveOrgDrawer open={panel === "org"} onClose={() => setPanel(null)} />
       <RelayDrawer open={panel === "relay"} onClose={() => setPanel(null)} />
       <WikiDrawer open={panel === "wikis"} onClose={() => setPanel(null)} />
+      <MemoryDrawer open={panel === "memory"} onClose={() => setPanel(null)} />
     </>
   );
 }

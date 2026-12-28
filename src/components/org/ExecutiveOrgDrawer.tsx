@@ -2,6 +2,7 @@
 
 import { Crown, ShieldCheck, UserCog } from "lucide-react";
 import { Drawer } from "@/components/ui/Drawer";
+import { AgentNameEditor } from "@/components/agents/AgentNameEditor";
 import { Badge } from "@/components/ui/Badge";
 import { JsonBlock } from "@/components/ui/JsonBlock";
 import { SectionLabel } from "@/components/ui/SectionLabel";
@@ -9,7 +10,7 @@ import { useRealtimeTable } from "@/hooks/useRealtimeTable";
 import { WORKSPACES, WORKSPACE_ORDER, humanize } from "@/lib/workspaces";
 
 export function ExecutiveOrgDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { rows, loading, error } = useRealtimeTable("agent_cards", {
+  const { rows, loading, error, patchLocal } = useRealtimeTable("agent_cards", {
     orderBy: "agent_key",
     ascending: true,
     realtime: false,
@@ -63,7 +64,7 @@ export function ExecutiveOrgDrawer({ open, onClose }: { open: boolean; onClose: 
                         />
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-medium text-ink">{card.name}</span>
+                            <AgentNameEditor card={card} onRenamed={(name) => patchLocal(card.id, { name })} />
                             <Badge color={card.role === "critic" ? "#f59e0b" : workspace.accent}>
                               {card.role}
                             </Badge>

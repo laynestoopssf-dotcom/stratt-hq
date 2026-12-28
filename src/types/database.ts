@@ -27,6 +27,7 @@ export type Database = {
           is_active: boolean
           name: string
           role: string
+          role_title: string
           tier: number
           updated_at: string
           workspace_id: Database["public"]["Enums"]["workspace_slug"]
@@ -44,6 +45,7 @@ export type Database = {
           is_active?: boolean
           name: string
           role: string
+          role_title: string
           tier: number
           updated_at?: string
           workspace_id: Database["public"]["Enums"]["workspace_slug"]
@@ -60,6 +62,7 @@ export type Database = {
           is_active?: boolean
           name?: string
           role?: string
+          role_title?: string
           tier?: number
           updated_at?: string
           workspace_id?: Database["public"]["Enums"]["workspace_slug"]
@@ -616,6 +619,60 @@ export type Database = {
           },
         ]
       }
+      stratt_memories: {
+        Row: {
+          category: string
+          content: string
+          created_at: string
+          embedding: string | null
+          fts: unknown
+          id: string
+          is_active: boolean
+          is_pinned: boolean
+          memory_key: string | null
+          source: string
+          updated_at: string
+          workspace_id: Database["public"]["Enums"]["workspace_slug"] | null
+        }
+        ComputedFields: never
+        Insert: {
+          category?: string
+          content: string
+          created_at?: string
+          embedding?: string | null
+          fts?: never
+          id?: string
+          is_active?: boolean
+          is_pinned?: boolean
+          memory_key?: string | null
+          source?: string
+          updated_at?: string
+          workspace_id?: Database["public"]["Enums"]["workspace_slug"] | null
+        }
+        Update: {
+          category?: string
+          content?: string
+          created_at?: string
+          embedding?: string | null
+          fts?: never
+          id?: string
+          is_active?: boolean
+          is_pinned?: boolean
+          memory_key?: string | null
+          source?: string
+          updated_at?: string
+          workspace_id?: Database["public"]["Enums"]["workspace_slug"] | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stratt_memories_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       stratt_owners: {
         Row: {
           created_at: string
@@ -700,6 +757,67 @@ export type Database = {
           },
         ]
       }
+      voice_call_logs: {
+        Row: {
+          created_at: string
+          decisions: NonNullable<Json>
+          duration_seconds: number
+          embedding: string | null
+          ended_at: string | null
+          follow_ups: NonNullable<Json>
+          fts: unknown
+          id: string
+          session_key: string
+          started_at: string
+          summary_bullets: NonNullable<Json>
+          summary_text: string
+          tool_actions: NonNullable<Json>
+          transcript_excerpt: string | null
+          updated_at: string
+          voice_name: string | null
+          workspaces_touched: Database["public"]["Enums"]["workspace_slug"][]
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          decisions?: NonNullable<Json>
+          duration_seconds?: number
+          embedding?: string | null
+          ended_at?: string | null
+          follow_ups?: NonNullable<Json>
+          fts?: never
+          id?: string
+          session_key: string
+          started_at?: string
+          summary_bullets?: NonNullable<Json>
+          summary_text?: string
+          tool_actions?: NonNullable<Json>
+          transcript_excerpt?: string | null
+          updated_at?: string
+          voice_name?: string | null
+          workspaces_touched?: Database["public"]["Enums"]["workspace_slug"][]
+        }
+        Update: {
+          created_at?: string
+          decisions?: NonNullable<Json>
+          duration_seconds?: number
+          embedding?: string | null
+          ended_at?: string | null
+          follow_ups?: NonNullable<Json>
+          fts?: never
+          id?: string
+          session_key?: string
+          started_at?: string
+          summary_bullets?: NonNullable<Json>
+          summary_text?: string
+          tool_actions?: NonNullable<Json>
+          transcript_excerpt?: string | null
+          updated_at?: string
+          voice_name?: string | null
+          workspaces_touched?: Database["public"]["Enums"]["workspace_slug"][]
+        }
+        Relationships: []
+      }
       workspaces: {
         Row: {
           air_gapped: boolean
@@ -746,6 +864,25 @@ export type Database = {
     }
     Functions: {
       is_stratt_owner: { Args: Record<PropertyKey, never>; Returns: boolean }
+      search_stratt_memory: {
+        Args: {
+          filter_workspace?: Database["public"]["Enums"]["workspace_slug"]
+          match_count?: number
+          query_embedding?: string
+          query_text: string
+        }
+        Returns: {
+          created_at: string
+          keyword_rank: number
+          record_id: string
+          rrf_score: number
+          semantic_rank: number
+          snippet: string
+          source_type: string
+          title_or_category: string
+          workspace_id: Database["public"]["Enums"]["workspace_slug"]
+        }[]
+      }
       stratt_sla_sweep: { Args: Record<PropertyKey, never>; Returns: number }
     }
     Enums: {

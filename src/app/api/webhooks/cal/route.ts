@@ -2,6 +2,7 @@ import { NextResponse, after } from "next/server";
 import { StrattError, apiError, errorResponse } from "@/lib/api/errors";
 import { agencyFromEmail, parseCalWebhook, type CalBooking } from "@/lib/centravity/cal";
 import { findCentravityDeal, leadRef } from "@/lib/centravity/outreach";
+import { suppressPendingOutreach } from "@/lib/centravity/sender";
 import { CENTRAVITY_TRACK } from "@/lib/centravity/sequence";
 import { isGeminiConfigured } from "@/lib/gemini/client";
 import { getSkill } from "@/lib/skills/loader";
@@ -77,18 +78,6 @@ async function upsertBookingDeal(admin: Admin, booking: CalBooking) {
   throw new StrattError("deal_upsert_conflict", "Concurrent Cal.com deliveries collided; retry.", 409);
 }
 
-/** A booked demo ends cold outreach: every unsent step for the prospect is suppressed. */
-async function suppressPendingOutreach(admin: Admin, dealId: string, event: string) {
-  const { data, error } = await admin
-    .from("outreach_emails")
-    .update({ status: "suppressed", error_note: `Demo booked via Cal.com (${event}).` })
-    .eq("deal_id", dealId)
-    .in("status", ["draft", "ready_to_send", "failed"])
-    .select("step_number");
-  if (error) throw new StrattError("outreach_update_failed", error.message, 500);
-  return (data ?? []).map((row) => row.step_number).sort();
-}
-
 async function briefDirective(admin: Admin, deal: Deal, scheduledAt: string) {
   const meta = asObject(deal.metadata);
   const { data: outreach } = await admin
@@ -134,7 +123,7 @@ export async function POST(request: Request) {
   try {
     const admin = createSupabaseAdminClient();
     const { deal, created, matched_by } = await upsertBookingDeal(admin, booking);
-    const suppressed = booking.kind === "booked" ? await suppressPendingOutreach(admin, deal.id, booking.event) : [];
+    const suppressed = booking.kind === "booked" ? await suppressPendingOutreach(admin, deal.id, `Demo booked via Cal.com (${booking.event}).`) : [];
     const heartbeat = await healHeartbeat(admin, WORKSPACE, "demo_followup_within_24h");
 
     const meta = asObject(deal.metadata);

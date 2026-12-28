@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Bot } from "lucide-react";
 import { useToast } from "@/components/ui/Toast";
 import { useRealtimeTable } from "@/hooks/useRealtimeTable";
-import { runsInWindow, summarizeRuns, type AutonomyMode, type RunWindow } from "@/lib/agents";
+import { agentLabel, runsInWindow, summarizeRuns, type AutonomyMode, type RunWindow } from "@/lib/agents";
 import { directiveSchema } from "@/lib/schemas/directive";
 import { callStratt, strattErrorTitle } from "@/lib/stratt/api";
 import type { DispatchResult } from "@/lib/stratt/types";
@@ -51,7 +51,7 @@ export function AgentsView() {
   const scoped = focus === "all" ? windowed : windowed.filter((run) => run.workspace_id === focus);
   const fleet = summarizeRuns(windowed);
   const taskTitles = new Map(tasks.map((task) => [task.id, task.title]));
-  const agentNames = new Map(cards.map((card) => [card.id, card.name]));
+  const agentNames = new Map(cards.map((card) => [card.id, agentLabel(card)]));
   const stages = new Map(workspaces.map((workspace) => [workspace.id, workspace.operating_stage]));
   const visibleSlugs = focus === "all" ? WORKSPACE_ORDER : [focus];
 
@@ -168,6 +168,7 @@ export function AgentsView() {
               autonomyBusy={autonomyBusy === slug}
               dispatching={dispatching.has(slug)}
               onAutonomyChange={(mode) => void changeAutonomy(slug, mode)}
+              onRename={(cardId, name) => patchCard(cardId, { name })}
               onDispatch={dispatchBrief}
             />
           );

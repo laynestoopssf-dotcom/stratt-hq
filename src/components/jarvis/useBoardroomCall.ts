@@ -10,6 +10,7 @@ import { createUnlockedAudioContext, enterCallAudioSession } from "@/lib/audio/u
 import { callStratt, strattErrorTitle } from "@/lib/stratt/api";
 import type { LiveTokenResponse, LiveVoice } from "@/lib/live/shared";
 import { executeLiveTool } from "@/lib/live/tools";
+import type { CallSummaryRequest, CallSummaryResponse } from "@/lib/memory/shared";
 
 export type CallStatus = "idle" | "connecting" | "listening" | "speaking" | "tool" | "ended";
 
@@ -18,7 +19,27 @@ export type TranscriptEntry =
   | { id: string; kind: "tool"; callId: string; name: string; status: "running" | "done" | "error" | "cancelled"; summary?: string }
   | { id: string; kind: "event"; text: string };
 
-const MAX_TRANSCRIPT = 200;
+/** Long enough to hold a full multi-session call so the digest sees every turn. */
+const MAX_TRANSCRIPT = 600;
+const SUMMARY_PATH = "/api/stratt/call-summary";
+/** Browsers cap keepalive request bodies at 64 KB. */
+const KEEPALIVE_BYTES = 60_000;
+
+/** Turns and tool badges since this call's session marker (resumed sessions share one marker). */
+function sessionTurns(entries: TranscriptEntry[], marker: string | null) {
+  const from = marker ? entries.findIndex((entry) => entry.id === marker) + 1 : 0;
+  const scoped = entries.slice(Math.max(0, from));
+  return {
+    turns: scoped.flatMap((entry) =>
+      (entry.kind === "user" || entry.kind === "stratt") && entry.text.trim()
+        ? [{ speaker: entry.kind === "user" ? ("layne" as const) : ("stratt" as const), text: entry.text.trim().slice(0, 6000) }]
+        : [],
+    ),
+    tools: scoped.flatMap((entry) =>
+      entry.kind === "tool" ? [{ name: entry.name, status: entry.status, ...(entry.summary ? { summary: entry.summary.slice(0, 300) } : {}) }] : [],
+    ),
+  };
+}
 
 type Live = {
   session: Session;
@@ -47,12 +68,55 @@ export function useBoardroomCall() {
   const frameRef = useRef(0);
   const attemptRef = useRef(0);
   const restoreAudioSessionRef = useRef<(() => void) | null>(null);
+  const transcriptRef = useRef<TranscriptEntry[]>([]);
+  const sessionRef = useRef<{ key: string; marker: string; startedAt: number; voice: LiveVoice } | null>(null);
+  const lastDigestRef = useRef<string | null>(null);
 
   const updateStatus = useCallback((next: CallStatus) => {
     if (statusRef.current === next) return;
     statusRef.current = next;
     setStatus(next);
   }, []);
+
+  useEffect(() => {
+    transcriptRef.current = transcript;
+  }, [transcript]);
+
+  /** Builds the call-summary body; null until the call has two spoken turns or nothing changed since the last post. */
+  const digestBody = useCallback((force: boolean): CallSummaryRequest | null => {
+    const session = sessionRef.current;
+    if (!session) return null;
+    const { turns, tools } = sessionTurns(transcriptRef.current, session.marker);
+    if (turns.length < 2) return null;
+    const signature = `${turns.length}:${turns.reduce((sum, turn) => sum + turn.text.length, 0)}:${tools.length}`;
+    if (!force && signature === lastDigestRef.current) return null;
+    lastDigestRef.current = signature;
+    return {
+      session_key: session.key,
+      voice_name: session.voice,
+      started_at: new Date(session.startedAt).toISOString(),
+      duration_seconds: Math.max(0, Math.round((Date.now() - session.startedAt) / 1000)),
+      transcript_turns: turns,
+      tool_actions: tools,
+    };
+  }, []);
+
+  /** Best-effort checkpoint that survives the tab closing: oldest turns are dropped to fit the keepalive limit. */
+  const checkpointDigest = useCallback(() => {
+    const body = digestBody(false);
+    if (!body) return;
+    let payload = JSON.stringify(body);
+    while (payload.length > KEEPALIVE_BYTES && body.transcript_turns.length > 2) {
+      body.transcript_turns = body.transcript_turns.slice(Math.ceil(body.transcript_turns.length / 8));
+      payload = JSON.stringify(body);
+    }
+    void fetch(SUMMARY_PATH, {
+      method: "POST",
+      keepalive: payload.length <= KEEPALIVE_BYTES,
+      headers: { "Content-Type": "application/json" },
+      body: payload,
+    }).catch(() => {});
+  }, [digestBody]);
 
   const pushEntry = useCallback((entry: TranscriptEntry) => {
     setTranscript((current) => [...current, entry].slice(-MAX_TRANSCRIPT));
@@ -249,6 +313,8 @@ export function useBoardroomCall() {
               updateStatus("ended");
               finalizeSpeech("stratt");
               pushEntry({ id: crypto.randomUUID(), kind: "event", text: "Call disconnected" });
+              // Wait for the final transcription flush before checkpointing the digest.
+              setTimeout(checkpointDigest, 250);
               toast({
                 kind: goAwayRef.current ? "info" : "error",
                 title: goAwayRef.current ? "Session rotated by Gemini" : "Boardroom Call dropped",
@@ -277,11 +343,20 @@ export function useBoardroomCall() {
         if (context.state !== "running") void context.resume().catch(() => {});
 
         setStartedAt(Date.now());
-        pushEntry({
-          id: crypto.randomUUID(),
-          kind: "event",
-          text: resumeHandle ? "Reconnected - conversation resumed" : `Boardroom Call live (${minted.data.voice})`,
-        });
+        if (!resume || !sessionRef.current) {
+          const marker = crypto.randomUUID();
+          sessionRef.current = { key: crypto.randomUUID().replaceAll("-", ""), marker, startedAt: Date.now(), voice };
+          lastDigestRef.current = null;
+          pushEntry({ id: marker, kind: "event", text: `Boardroom Call live (${minted.data.voice})` });
+          const { agents, memories, recent_calls: calls } = minted.data.continuity;
+          pushEntry({
+            id: crypto.randomUUID(),
+            kind: "event",
+            text: `Continuity loaded: ${agents} agents · ${memories} memories · ${calls} recent call${calls === 1 ? "" : "s"}`,
+          });
+        } else {
+          pushEntry({ id: crypto.randomUUID(), kind: "event", text: "Reconnected - conversation resumed" });
+        }
         updateStatus("listening");
         startMeter();
       } catch (err) {
@@ -291,8 +366,29 @@ export function useBoardroomCall() {
         abort(micDenied ? "Microphone unavailable" : "Live connection failed", message);
       }
     },
-    [finalizeSpeech, handleMessage, pushEntry, startMeter, teardown, toast, updateStatus],
+    [checkpointDigest, finalizeSpeech, handleMessage, pushEntry, startMeter, teardown, toast, updateStatus],
   );
+
+  /** Final digest for End Call; the server upserts on session_key, so earlier checkpoints are replaced. */
+  const saveDigest = useCallback(async () => {
+    const body = digestBody(true);
+    sessionRef.current = null;
+    if (!body) return;
+    const result = await callStratt<CallSummaryResponse>(SUMMARY_PATH, body);
+    if (!result.ok) {
+      toast({ kind: "error", title: strattErrorTitle(result.code, "Call digest failed"), body: result.message });
+      return;
+    }
+    if (!result.data.saved) return;
+    const { summary_bullets: bullets, memories_saved: memories, digest } = result.data;
+    toast({
+      kind: "success",
+      title: "Call digest saved",
+      body: digest
+        ? `${bullets.length} bullet${bullets.length === 1 ? "" : "s"}${memories ? `, ${memories} standing memor${memories === 1 ? "y" : "ies"} updated` : ""}. Open Memory to review.`
+        : "Transcript saved; Gemini could not summarize it this time.",
+    });
+  }, [digestBody, toast]);
 
   const end = useCallback(() => {
     attemptRef.current++;
@@ -303,7 +399,9 @@ export function useBoardroomCall() {
     resumeHandleRef.current = null;
     finalizeSpeech("stratt");
     updateStatus("idle");
-  }, [finalizeSpeech, teardown, updateStatus]);
+    // Let the closing transcription chunk land in state before reading the transcript.
+    setTimeout(() => void saveDigest(), 250);
+  }, [finalizeSpeech, saveDigest, teardown, updateStatus]);
 
   const toggleMute = useCallback(() => {
     const next = !mutedRef.current;
@@ -327,6 +425,12 @@ export function useBoardroomCall() {
   );
 
   const clearTranscript = useCallback(() => setTranscript([]), []);
+
+  useEffect(() => {
+    const onPageHide = () => checkpointDigest();
+    window.addEventListener("pagehide", onPageHide);
+    return () => window.removeEventListener("pagehide", onPageHide);
+  }, [checkpointDigest]);
 
   // iOS marks the context "interrupted" when the app is backgrounded or a phone call lands.
   useEffect(() => {

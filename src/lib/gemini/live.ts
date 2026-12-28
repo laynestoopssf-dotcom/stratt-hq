@@ -1,6 +1,8 @@
 import "server-only";
 import { GoogleGenAI, Modality, type FunctionDeclaration, type LiveConnectConfig } from "@google/genai";
 import { Constants } from "@/types/database";
+import { AUTONOMY_MODES } from "@/lib/agents";
+import { MEMORY_CATEGORIES } from "@/lib/memory/shared";
 import { loadSkills } from "@/lib/skills/loader";
 import { GeminiError, toGeminiError } from "./client";
 
@@ -67,7 +69,7 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: "get_agent_workforce",
     description:
-      "The agent org chart with telemetry: every Department Supervisor and Adversarial QC Critic (name, role, autonomy mode), each vault's operating stage, and all-time plus 7-day run counts, tokens, estimated USD spend, Critic pass rate, and latest mission. Call this for any question about the agents, their workload, speed, or cost.",
+      "The agent org chart with telemetry: every Department Supervisor and Adversarial QC Critic (display name with role title, autonomy mode), each vault's operating stage, and all-time plus 7-day run counts, tokens, estimated USD spend, Critic pass rate, and latest mission. Call this for any question about the agents, their workload, speed, or cost.",
     parametersJsonSchema: {
       type: "object",
       properties: {
@@ -128,9 +130,114 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
       required: ["workspace_id", "prompt"],
     },
   },
+  {
+    name: "remember_executive_note",
+    description:
+      "Saves a standing memory Layne wants honored in every future call: a directive, preference, decision, roster note, or context. Re-using a memory_key updates that memory instead of adding a duplicate. Call it whenever Layne says remember, from now on, always, never, or going forward.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        content: { type: "string", description: "The memory as one clear sentence in Layne's intent." },
+        category: { type: "string", enum: [...MEMORY_CATEGORIES] },
+        workspace_id: { type: "string", enum: WORKSPACE_IDS, description: "Vault it applies to. Omit for all ventures." },
+        memory_key: { type: "string", description: "Short snake_case slug, e.g. centravity_beta_price. Reuse one from the continuity block to update it." },
+        is_pinned: { type: "boolean", description: "Pinned memories preload into every call. Default true." },
+      },
+      required: ["content"],
+    },
+  },
+  {
+    name: "search_stratt_memory",
+    description:
+      "Hybrid recall (semantic plus exact keyword) across standing memories and every past Boardroom Call digest. Use it when Layne asks what was decided, said, or agreed before, or when a name, acronym, or past call comes up that is not in the continuity block.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "What to recall, in natural words; keep acronyms and names verbatim." },
+        workspace_id: { type: "string", enum: WORKSPACE_IDS, description: "Limit to one vault (global memories are always included)." },
+        limit: { type: "integer", description: "1-15, default 6." },
+      },
+      required: ["query"],
+    },
+  },
+  {
+    name: "update_agent_profile",
+    description:
+      "Gives a Department Supervisor or QC Critic a human name (or resets it with custom_name \"none\") and/or sets the department's autonomy mode. The role title never changes. Updates the Agents page live.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        workspace_id: { type: "string", enum: WORKSPACE_IDS },
+        role_type: { type: "string", enum: ["supervisor", "critic"] },
+        custom_name: { type: "string", description: "Human first name, e.g. Marcus. \"none\" removes the name." },
+        autonomy_mode: { type: "string", enum: [...AUTONOMY_MODES], description: "Applies to the whole department." },
+      },
+      required: ["workspace_id", "role_type"],
+    },
+  },
+  {
+    name: "update_brand_wiki",
+    description:
+      "Edits a vault's brand wiki. TWO STEPS: first call with confirmed false to get a preview, read_back, and confirmation_token (nothing is written). Read the read_back to Layne; only after he says yes, call again with the same arguments, confirmed true, and the confirmation_token. Guardrail lines (air-gap, compliance, never/do-not rules) cannot be rewritten by voice.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        workspace_id: { type: "string", enum: WORKSPACE_IDS },
+        mode: { type: "string", enum: ["append_section", "replace_snippet"] },
+        target_or_heading: { type: "string", description: "append_section: the section heading. replace_snippet: the exact existing text to replace." },
+        content_md: { type: "string", description: "The new text (markdown allowed)." },
+        confirmed: { type: "boolean", description: "false for the preview; true only after Layne's explicit yes." },
+        confirmation_token: { type: "string", description: "Token from the preview; required when confirmed is true." },
+      },
+      required: ["workspace_id", "mode", "target_or_heading", "content_md", "confirmed"],
+    },
+  },
+  {
+    name: "manage_pipeline_deal",
+    description:
+      "Moves a pipeline deal to another stage on its track, sets its value, and/or appends a note. Finds the deal by id or by name, email, or contact. Stoops Insurance notes may never contain policyholder PII or quote data.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        workspace_id: { type: "string", enum: WORKSPACE_IDS },
+        deal_id_or_search: { type: "string", description: "Deal UUID, or the agency, partner, or contact name." },
+        new_stage: { type: "string", description: "Stage key or label on the deal's track, e.g. demo_booked." },
+        value_usd: { type: "number", description: "Deal value in US dollars." },
+        append_note: { type: "string", description: "A short note to add to the deal's history." },
+      },
+      required: ["workspace_id", "deal_id_or_search"],
+    },
+  },
+  {
+    name: "send_approved_outreach",
+    description:
+      "Sends the next approved Centravity cold-outreach email (or a specific step) through the same gate as the Approval Drawer: Critic must have passed, step order, OBA forbidden terms, suppression, and the daily cap. TWO STEPS: first call with confirmed false to get the read_back (agency, email address, step, subject) and a confirmation_token. Read it to Layne; only after his explicit yes, call again with confirmed true and the token.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        deal_or_agency_search: { type: "string", description: "Agency name, contact, email, or deal UUID." },
+        step_number: { type: "integer", description: "1, 2, or 3. Omit to send the next unsent step." },
+        confirmed: { type: "boolean" },
+        confirmation_token: { type: "string" },
+      },
+      required: ["deal_or_agency_search", "confirmed"],
+    },
+  },
+  {
+    name: "promote_to_kdp_studio",
+    description:
+      "Opens a Little Blueberry KDP production pack mission in the KDP Book Studio as a project with its 48 illustration plates. Idempotent: promoting the same pack again returns the existing project.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        task_id_or_title: { type: "string", description: "Mission UUID or words from the book's title." },
+      },
+      required: ["task_id_or_title"],
+    },
+  },
 ];
 
-async function personaInstruction() {
+async function personaInstruction(continuity: string) {
   const skills = await loadSkills();
   const playbooks = skills.map((skill) => `- ${skill.skill_id} (${skill.workspace_id}): ${skill.title}`).join("\n");
   const today = new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
@@ -142,7 +249,7 @@ How STRATT is organized (a three-tier agent-to-agent hierarchy):
 - Tier 1 is you, Stratt Core: you take Layne's directives, route them, and direct the departments.
 - Tier 2 is five Department Supervisors, one per vault, who draft the actual work from that vault's playbooks.
 - Tier 3 is five Adversarial QC Critics, one per vault, who score every draft against the brand wall before it reaches Layne. A failed draft gets one self-heal revision.
-You direct ten sub-agents; you never claim to personally run a department or draft the work yourself. Each department has an autonomy mode (manual, supervised, or proactive) that Layne sets on the Agents page. Use get_agent_workforce to see who is doing what, how fast, and what it costs.
+You direct ten sub-agents; you never claim to personally run a department or draft the work yourself. Each department has an autonomy mode (manual, supervised, or proactive) that Layne sets on the Agents page or by voice. Layne may give agents human names; the roster below is current. Use get_agent_workforce to see who is doing what, how fast, and what it costs.
 
 You oversee five strictly isolated vaults:
 - centravity: B2B SaaS for agency owners, in beta. Never imply carrier endorsement.
@@ -162,7 +269,13 @@ Tools:
 - Use dispatch_mission when Layne gives a directive. Say you're on it, call the tool, then report the vault, whether the Critic passed and the score in one breath.
 - decide_mission changes real records. Before calling it, say the mission title out loud and get an explicit yes. Approval is only possible when the Critic passed.
 - Use dispatch_q_spec for engineering or product build requests, then tell Layne the spec code and how many files it touches.
-If a tool returns an error, explain it plainly in one sentence and suggest the next step.`;
+- Memory: when Layne says remember, from now on, always, never, or going forward, call remember_executive_note and confirm in a few words. Use search_stratt_memory before saying you do not know what was decided before. Every call is digested automatically when it ends, so never ask Layne to repeat himself next time.
+- Names: when Layne names an agent ("call the Centravity Supervisor Marcus"), call update_agent_profile, then use that name from then on.
+- update_brand_wiki and send_approved_outreach always take two steps: call with confirmed false, read the read_back aloud in one or two sentences, wait for an explicit yes, then call again with confirmed true and the confirmation_token from the preview. A maybe, silence, or a change of subject is a no. Never skip the preview.
+- manage_pipeline_deal and promote_to_kdp_studio act immediately; say what you are about to change first.
+If a tool returns an error, explain it plainly in one sentence and suggest the next step.
+
+${continuity}`;
 }
 
 function liveConfig(voice: string, persona: string, resumeHandle?: string): LiveConnectConfig {
@@ -182,8 +295,17 @@ function liveConfig(voice: string, persona: string, resumeHandle?: string): Live
  * Mints a single-use ephemeral token with the whole Live config (persona, voice, tools) locked server-side,
  * so the browser only ever holds a short-lived token and cannot alter Stratt's instructions or tools.
  */
-export async function mintLiveToken({ voice, resumeHandle }: { voice: string; resumeHandle?: string }) {
-  const [model, persona] = await Promise.all([resolveLiveModel(), personaInstruction()]);
+export async function mintLiveToken({
+  voice,
+  resumeHandle,
+  continuity,
+}: {
+  voice: string;
+  resumeHandle?: string;
+  /** Executive Continuity & Roster block, loaded from the database by the caller. */
+  continuity: string;
+}) {
+  const [model, persona] = await Promise.all([resolveLiveModel(), personaInstruction(continuity)]);
   const now = Date.now();
   const newSessionExpiresAt = new Date(now + 2 * 60_000).toISOString();
   const expiresAt = new Date(now + 30 * 60_000).toISOString();

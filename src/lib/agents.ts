@@ -7,7 +7,7 @@ export type OperatingStage = (typeof OPERATING_STAGES)[number];
 export const AUTONOMY_MODES = ["manual", "supervised", "proactive"] as const;
 export type AutonomyMode = (typeof AUTONOMY_MODES)[number];
 
-export const RUN_TYPES = ["routing", "drafting", "revision", "critic", "q_spec", "live_voice", "image_generation"] as const;
+export const RUN_TYPES = ["routing", "drafting", "revision", "critic", "q_spec", "live_voice", "image_generation", "call_digest"] as const;
 export type RunType = (typeof RUN_TYPES)[number];
 
 /** Department badge shown on /agents for each vault. */
@@ -27,6 +27,7 @@ export const RUN_TYPE_LABELS: Record<RunType, string> = {
   q_spec: "Q-SPEC",
   live_voice: "Live voice",
   image_generation: "Image",
+  call_digest: "Call digest",
 };
 
 export const OPERATING_STAGE_LABELS: Record<OperatingStage, string> = {
@@ -35,6 +36,18 @@ export const OPERATING_STAGE_LABELS: Record<OperatingStage, string> = {
   pre_launch: "Pre-launch",
   kdp_automation: "KDP automation",
 };
+
+/** "Marcus · Centravity Supervisor", or just the role title until Layne names the agent. */
+export function agentLabel(card: Pick<Tables<"agent_cards">, "name" | "role_title">): string {
+  return hasCustomName(card) ? `${card.name} · ${card.role_title}` : card.role_title;
+}
+
+export function hasCustomName(card: Pick<Tables<"agent_cards">, "name" | "role_title">): boolean {
+  return Boolean(card.name.trim()) && card.name.trim() !== card.role_title;
+}
+
+/** Human names only: letters (any script), spaces, apostrophes, periods, hyphens. */
+export const AGENT_NAME_PATTERN = /^[\p{L}][\p{L} .'-]{0,39}$/u;
 
 export const isAutonomyMode = (value: string): value is AutonomyMode =>
   (AUTONOMY_MODES as readonly string[]).includes(value);

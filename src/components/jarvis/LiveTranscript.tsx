@@ -1,15 +1,27 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Ban, Check, ChevronDown, ChevronUp, Keyboard, Loader2, Trash2, Wrench, X } from "lucide-react";
+import { Ban, Brain, Check, ChevronDown, ChevronUp, Keyboard, Loader2, Trash2, Wrench, X } from "lucide-react";
+import type { LiveToolName } from "@/lib/live/shared";
 import type { TranscriptEntry } from "./useBoardroomCall";
 
-const TOOL_LABELS: Record<string, string> = {
+const TOOL_LABELS: Record<LiveToolName, string> = {
   get_cockpit_briefing: "Cockpit briefing",
+  get_agent_workforce: "Agent workforce",
+  get_brand_wiki: "Brand wiki",
   dispatch_mission: "Dispatch mission",
   decide_mission: "Decide mission",
   dispatch_q_spec: "Q-SPEC",
+  remember_executive_note: "Remembered",
+  search_stratt_memory: "Memory recall",
+  update_agent_profile: "Agent profile",
+  update_brand_wiki: "Wiki edit",
+  manage_pipeline_deal: "Pipeline deal",
+  send_approved_outreach: "Outreach send",
+  promote_to_kdp_studio: "KDP Book Studio",
 };
+
+const toolLabel = (name: string) => TOOL_LABELS[name as LiveToolName] ?? name;
 
 function ToolBadge({ entry }: { entry: Extract<TranscriptEntry, { kind: "tool" }> }) {
   const tone = {
@@ -26,7 +38,7 @@ function ToolBadge({ entry }: { entry: Extract<TranscriptEntry, { kind: "tool" }
         title={entry.summary}
       >
         <Wrench className="h-3 w-3" />
-        {TOOL_LABELS[entry.name] ?? entry.name}
+        {toolLabel(entry.name)}
         {tone.icon}
         {entry.summary && <span className="truncate text-ink-dim">{entry.summary}</span>}
       </span>
@@ -34,7 +46,17 @@ function ToolBadge({ entry }: { entry: Extract<TranscriptEntry, { kind: "tool" }
   );
 }
 
-export function LiveTranscript({ entries, live, onClear }: { entries: TranscriptEntry[]; live: boolean; onClear: () => void }) {
+export function LiveTranscript({
+  entries,
+  live,
+  onClear,
+  onOpenMemory,
+}: {
+  entries: TranscriptEntry[];
+  live: boolean;
+  onClear: () => void;
+  onOpenMemory: () => void;
+}) {
   const [open, setOpen] = useState(true);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -58,11 +80,19 @@ export function LiveTranscript({ entries, live, onClear }: { entries: Transcript
           Live Transcript
           <span className="tracking-normal normal-case">({entries.filter((entry) => entry.kind !== "event").length})</span>
         </button>
+        <button
+          type="button"
+          onClick={onOpenMemory}
+          className="ml-auto flex min-h-11 items-center gap-1 text-[10px] text-ink-faint transition hover:text-signal-indigo md:min-h-0"
+        >
+          <Brain className="h-3 w-3" />
+          Memory
+        </button>
         {!live && entries.length > 0 && (
           <button
             type="button"
             onClick={onClear}
-            className="ml-auto flex items-center gap-1 text-[10px] text-ink-faint transition hover:text-ink"
+            className="flex min-h-11 items-center gap-1 text-[10px] text-ink-faint transition hover:text-ink md:min-h-0"
           >
             <Trash2 className="h-3 w-3" />
             Clear

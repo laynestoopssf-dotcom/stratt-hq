@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { Loader2, Send, ShieldAlert, ShieldCheck, UserCog, X } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
+import { AgentNameEditor } from "./AgentNameEditor";
 import {
   AUTONOMY_MODES,
   DEPARTMENT_BADGES,
@@ -38,6 +39,7 @@ type DepartmentPodProps = {
   autonomyBusy: boolean;
   dispatching: boolean;
   onAutonomyChange: (mode: AutonomyMode) => void;
+  onRename: (cardId: string, name: string) => void;
   onDispatch: (brief: DepartmentBrief) => Promise<boolean>;
 };
 
@@ -63,11 +65,13 @@ function AgentTelemetry({
   runs,
   accent,
   taskTitles,
+  onRename,
 }: {
   card: Tables<"agent_cards"> | undefined;
   runs: RunRow[];
   accent: string;
   taskTitles: Map<string, string>;
+  onRename: (cardId: string, name: string) => void;
 }) {
   const isCritic = card?.role === "critic";
   const stats = summarizeRuns(runs);
@@ -85,7 +89,7 @@ function AgentTelemetry({
         <Icon className="mt-0.5 h-4 w-4 shrink-0" style={{ color: tone }} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-sm font-medium leading-tight text-ink">{card.name}</span>
+            <AgentNameEditor card={card} onRenamed={(name) => onRename(card.id, name)} />
             <Badge color={tone}>{isCritic ? "QC critic" : "supervisor"}</Badge>
             {!card.is_active && <Badge color="#56627a">inactive</Badge>}
           </div>
@@ -133,6 +137,7 @@ export function DepartmentPod({
   autonomyBusy,
   dispatching,
   onAutonomyChange,
+  onRename,
   onDispatch,
 }: DepartmentPodProps) {
   const workspace = WORKSPACES[slug];
@@ -201,12 +206,14 @@ export function DepartmentPod({
           runs={runs.filter((run) => supervisor && run.agent_card_id === supervisor.id)}
           accent={workspace.accent}
           taskTitles={taskTitles}
+          onRename={onRename}
         />
         <AgentTelemetry
           card={critic}
           runs={runs.filter((run) => critic && run.agent_card_id === critic.id)}
           accent={workspace.accent}
           taskTitles={taskTitles}
+          onRename={onRename}
         />
 
         <div className="mt-1">
