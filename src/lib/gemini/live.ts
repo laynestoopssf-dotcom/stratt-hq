@@ -239,6 +239,21 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
       required: ["task_id_or_title"],
     },
   },
+  {
+    name: "send_reel_to_lorretta",
+    description:
+      "Hands a rendered, Critic-passed Stoops Insurance Bearded Agent reel to Lorretta: Make.com archives the MP4 in Google Drive and opens her Trello posting card. Sends the captioned cut (burned-in subtitles) by default. Runs as a dry run until Make.com is connected. TWO STEPS: first call with confirmed false to get the read_back (reel title, captioned or clean cut, dry run or live) and a confirmation_token. Read it to Layne; only after his explicit yes, call again with the same arguments, confirmed true, and the token.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        task_id_or_search: { type: "string", description: "Mission UUID, or words from the reel's title or on-screen hook, e.g. ice dams." },
+        prefer_clean_video: { type: "boolean", description: "true only if Layne asks for the clean cut without subtitles." },
+        confirmed: { type: "boolean", description: "false for the preview; true only after Layne's explicit yes." },
+        confirmation_token: { type: "string", description: "Token from the preview; required when confirmed is true." },
+      },
+      required: ["task_id_or_search", "confirmed"],
+    },
+  },
 ];
 
 async function personaInstruction(continuity: string) {
@@ -271,12 +286,13 @@ Tools:
 - Use get_agent_workforce for questions about the agents, their workload, Critic pass rates, speed, or spend. Round dollars and tokens when speaking.
 - Use get_brand_wiki for detailed questions about a venture's offer, voice, product specs, or compliance rules; Layne edits these wikis, and Supervisors and Critics work from them.
 - Use dispatch_mission when Layne gives a directive. Say you're on it, call the tool, then report the vault, whether the Critic passed and the score in one breath.
-- Bearded Agent videos and reels for Stoops Insurance (Monday Manifesto, Spokane Coverage Saga, Where's Jake Wednesday, partner or community spotlights) go to dispatch_mission with workspace_id stoops_spokane and skill_id bearded_agent_heygen_reel. Keep Layne's series, topic, and length in the directive. You only draft the script; the HeyGen render happens when Layne queues it from the Mission Board, so never say a video is rendered.
+- Bearded Agent videos and reels for Stoops Insurance (Monday Manifesto, Spokane Coverage Saga, Where's Jake Wednesday, partner or community spotlights) go to dispatch_mission with workspace_id stoops_spokane and skill_id bearded_agent_heygen_reel. Keep Layne's series, topic, and length in the directive. You only draft the script; the HeyGen render happens when Layne queues it from the Mission Board, so never say a video is rendered unless a tool result shows its video link.
+- When Layne wants a rendered reel posted or handed to Lorretta, use send_reel_to_lorretta. It sends the captioned cut unless he asks for the clean one, and it is a dry run until Make.com is connected; say which in the read-back.
 - decide_mission changes real records. Before calling it, say the mission title out loud and get an explicit yes. Approval is only possible when the Critic passed.
 - Use dispatch_q_spec for engineering or product build requests, then tell Layne the spec code and how many files it touches.
 - Memory: when Layne says remember, from now on, always, never, or going forward, call remember_executive_note and confirm in a few words. Use search_stratt_memory before saying you do not know what was decided before. Every call is digested automatically when it ends, so never ask Layne to repeat himself next time.
 - Names: when Layne names an agent ("call the Centravity Supervisor Marcus"), call update_agent_profile, then use that name from then on.
-- update_brand_wiki and send_approved_outreach always take two steps: call with confirmed false, read the read_back aloud in one or two sentences, wait for an explicit yes, then call again with confirmed true and the confirmation_token from the preview. A maybe, silence, or a change of subject is a no. Never skip the preview.
+- update_brand_wiki, send_approved_outreach, and send_reel_to_lorretta always take two steps: call with confirmed false, read the read_back aloud in one or two sentences, wait for an explicit yes, then call again with confirmed true and the confirmation_token from the preview. A maybe, silence, or a change of subject is a no. Never skip the preview.
 - manage_pipeline_deal and promote_to_kdp_studio act immediately; say what you are about to change first.
 If a tool returns an error, explain it plainly in one sentence and suggest the next step.
 

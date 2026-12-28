@@ -59,6 +59,14 @@ const ERROR_TITLES: Record<string, string> = {
   not_a_reel: "Not a Bearded Agent reel",
   task_not_ready: "Mission is not ready to render",
   invalid_reel_draft: "Reel draft is incomplete",
+  heygen_config_invalid: "HeyGen avatar config is invalid",
+  video_not_ready: "No rendered video yet",
+  lorretta_already_sent: "Already sent to Lorretta",
+  handoff_in_flight: "Handoff already in flight",
+  secret_not_configured: "Webhook secret not configured",
+  make_failed: "Make.com rejected the handoff",
+  make_timeout: "Make.com timed out",
+  make_unreachable: "Make.com unreachable",
   network: "Network error",
 };
 

@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { StrattError } from "@/lib/api/errors";
 import { nextSpecCode } from "@/lib/stratt/qspec";
 import type { Database, Json, Tables } from "@/types/database";
+import { resolveRenderConfig } from "./config";
 import {
   REEL_SKILL_ID,
   REEL_WORKSPACE,
@@ -14,6 +15,9 @@ import {
   type RenderSpec,
 } from "./reel";
 
+/** Effective avatar, voice, and engine: code defaults plus HEYGEN_DEFAULT_* env overrides (never secrets). */
+export const serverRenderConfig = () => resolveRenderConfig(process.env);
+
 type Admin = SupabaseClient<Database>;
 type Handoff = Tables<"dev_handoffs">;
 
@@ -23,30 +27,34 @@ const RENDERABLE_STATUSES = new Set(["awaiting_layne", "approved"]);
 export type QueueRenderResult = {
   handoff: Handoff;
   created: boolean;
-  /** A queued ticket was rewritten with the current approved script. */
+  /** A queued ticket was rewritten with the current approved script or avatar config. */
   refreshed: boolean;
-  /** The ticket already left the queue with an older script. */
+  /** The ticket already left the queue with an older script or avatar config. */
   stale: boolean;
 };
 
-const specSha = (spec: Json | null) =>
-  spec && typeof spec === "object" && !Array.isArray(spec) && typeof spec.script_sha256 === "string" ? spec.script_sha256 : null;
+/** Fingerprint of everything HeyGen receives, so a script edit or an avatar/voice/engine swap refreshes the ticket. */
+const argsSha = (spec: RenderSpec) => createHash("sha256").update(JSON.stringify(spec.mcp_args)).digest("hex");
 
-function ticketFields(spec: RenderSpec) {
+const specFingerprint = (spec: Json | null) =>
+  spec && typeof spec === "object" && !Array.isArray(spec) && typeof spec.mcp_args_sha256 === "string" ? spec.mcp_args_sha256 : null;
+
+function ticketFields(spec: RenderSpec & { mcp_args_sha256: string }) {
   const format = SERIES_FORMATS[spec.series_format];
+  const fallback = spec.fallback_engine ? `, one retry on ${spec.fallback_engine.type}` : "";
   return {
     brief: [
-      `HeyGen render: ${format.label}, ${spec.target_duration_seconds}s, ${spec.word_count} words.`,
+      `HeyGen render: ${format.label}, ${spec.target_duration_seconds}s, ${spec.word_count} words, burned-in captions.`,
       `Render the Critic-passed spoken_script from render_spec verbatim with create_video_from_avatar (HeyGen OAuth MCP, Pro plan credits; never a HEYGEN_API_KEY):`,
-      `${spec.avatar_look_name} (${spec.avatar_id}), voice ${spec.voice_name} (${spec.voice_id}), Avatar 6, ${spec.aspect_ratio} ${spec.resolution}.`,
-      `Write heygen_* metadata back to task_queue.draft_payload of the source mission. Stoops Insurance air-gap: the script is public community content; never add personal or policy data.`,
+      `${spec.avatar_look_name} (${spec.avatar_id}), voice ${spec.voice_name} (${spec.voice_id}), ${spec.engine.type}${fallback}, ${spec.aspect_ratio} ${spec.resolution}.`,
+      `Write heygen_* metadata (clean, captioned, and .srt links) back to task_queue.draft_payload of the source mission. Stoops Insurance air-gap: the script is public community content; never add personal or policy data.`,
     ].join("\n"),
     target_files: ["docs/HEYGEN_AVATAR_CONFIG.md"],
     acceptance_criteria: [
-      "create_video_from_avatar is called with render_spec.mcp_args unchanged (script verbatim, Bearded Agent look and voice, heygen-avatar-6, 9:16, 1080p)",
+      `create_video_from_avatar is called with render_spec.mcp_args unchanged (script verbatim, ${spec.avatar_look_name}, ${spec.engine.type}, 9:16, 1080p, caption {file_format: srt, style: default})`,
       "get_video reports the video completed",
-      "The source task's draft_payload gains heygen_video_id and an https heygen_video_url while critic_passed stays true",
-      "This ticket is merged with pr_url set to the HeyGen video URL",
+      "The source task's draft_payload gains heygen_video_id, an https heygen_video_url, and heygen_captioned_video_url / heygen_subtitle_url when HeyGen returns them, while critic_passed stays true",
+      "This ticket is merged with pr_url set to the captioned video URL (or the clean one when no captioned cut exists)",
     ],
     render_spec: spec as unknown as Json,
   };
@@ -70,8 +78,13 @@ export async function queueRenderTicket(admin: Admin, taskId: string): Promise<Q
   const preflight = reelPreflight(task.draft_payload as Record<string, unknown>);
   if (preflight.length) throw new StrattError("invalid_reel_draft", preflight[0], 422);
 
+  const config = serverRenderConfig();
+  if (config.errors.length) throw new StrattError("heygen_config_invalid", config.errors.join("; "), 503);
+
   const scriptSha256 = createHash("sha256").update(draft.spoken_script.trim()).digest("hex");
-  const fields = ticketFields(buildRenderSpec(draft, { taskId, scriptSha256 }));
+  const spec = buildRenderSpec(draft, { taskId, scriptSha256, config });
+  const fingerprint = argsSha(spec);
+  const fields = ticketFields({ ...spec, mcp_args_sha256: fingerprint });
 
   const findExisting = async () => {
     const { data, error } = await admin
@@ -85,7 +98,7 @@ export async function queueRenderTicket(admin: Admin, taskId: string): Promise<Q
   };
 
   const reuse = async (existing: Handoff): Promise<QueueRenderResult> => {
-    if (specSha(existing.render_spec) === scriptSha256) return { handoff: existing, created: false, refreshed: false, stale: false };
+    if (specFingerprint(existing.render_spec) === fingerprint) return { handoff: existing, created: false, refreshed: false, stale: false };
     if (existing.status !== "queued") return { handoff: existing, created: false, refreshed: false, stale: true };
     const { data, error } = await admin
       .from("dev_handoffs")

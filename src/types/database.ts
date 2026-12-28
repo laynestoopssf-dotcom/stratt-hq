@@ -870,6 +870,33 @@ export type Database = {
     }
     Functions: {
       is_stratt_owner: { Args: Record<PropertyKey, never>; Returns: boolean }
+      merge_reel_metadata: {
+        Args: { p_approve?: boolean; p_patch: Json; p_task_id: string }
+        Returns: {
+          created_at: string
+          critic_notes: string | null
+          critic_passed: boolean
+          deal_id: string | null
+          draft_payload: NonNullable<Json>
+          id: string
+          skill_name: string
+          status: Database["public"]["Enums"]["task_status"]
+          supervisor_id: string | null
+          title: string
+          updated_at: string
+          workspace_id: Database["public"]["Enums"]["workspace_slug"]
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "task_queue"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
+      reel_metadata_keys: {
+        Args: Record<PropertyKey, never>
+        Returns: string[]
+      }
       search_stratt_memory: {
         Args: {
           filter_workspace?: Database["public"]["Enums"]["workspace_slug"]

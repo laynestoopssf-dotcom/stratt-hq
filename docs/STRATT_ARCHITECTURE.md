@@ -789,3 +789,151 @@ The Boardroom persona routes Stoops avatar-reel requests to `bearded_agent_heyge
   - The desktop Studio packet and Render Command clipboard contents were verified verbatim. The ticket badge followed Realtime from Queued to In Progress and back.
   - On a 390px phone, the Video Ready block had no horizontal overflow and the Lorretta handoff copied the video URL, caption, and hashtags. The placeholder render keys were removed afterward, and the Critic verdict held.
 - **Left in place:** the mission (`awaiting_layne`) and ticket `Q-SPEC-SS-003` (`queued`). Pasting its Render Command into Cursor is the explicit step that spends credits. `npm run lint` and `npm run build` pass.
+- **First live render** (on Layne's request): `Q-SPEC-SS-003` rendered on Avatar 6 Pro with no fallback (video `dc114f3a…`, 19.3 s, 9:16 1080p), was written back as `heygen_*` keys with the Critic verdict intact, and the ticket was merged.
+
+## 18. Phase 3B: Burned-In Captions, Hot-Swappable Avatar Config, Option A Lorretta Handoff (Make.com -> Google Drive + Trello)
+
+### Hot-swappable avatar config (`src/lib/heygen/config.ts`)
+- **One module:** `HEYGEN_DEFAULT_LOOK`, `HEYGEN_VOICE`, `HEYGEN_DEFAULT_ENGINE` (`heygen-avatar-6`), and `ENGINE_FALLBACK` (Avatar 6 -> Avatar 6 Turbo -> Avatar III). `AVATAR-BEARDED-AGENT.md` and `docs/HEYGEN_AVATAR_CONFIG.md` carry the same ids.
+- **Env overrides** (non-secret, optional): `HEYGEN_DEFAULT_AVATAR_ID`, `HEYGEN_DEFAULT_VOICE_ID`, `HEYGEN_DEFAULT_ENGINE`. `resolveRenderConfig(env)` is pure. The server applies `process.env` (`serverRenderConfig()` in `render.ts`), and the browser reads the result from owner-gated `GET /api/stratt/heygen-render`, so the Studio packet and the Option B line always name the look the server will render.
+  - A known look keeps its name ("Bearded Agent -- 3"); an unknown id shows as "Custom look <first 8>".
+  - Malformed values are ignored and listed in `errors`. The panel shows them, and queuing returns 503 `heygen_config_invalid`.
+- **Ticket fingerprint:** render tickets store `mcp_args_sha256`, a hash of everything HeyGen receives. A script edit or an avatar, voice, or engine swap refreshes a still-queued ticket; a ticket that already left the queue reports `stale`. Before this, reuse compared only the script hash.
+- **No `HEYGEN_API_KEY`:** renders still run through the HeyGen OAuth MCP on the Pro plan.
+
+### Burned-in captions
+- **Render spec v2:** `mcp_args.caption = { "file_format": "srt", "style": "default" }`, HeyGen v3's object form (burned-in subtitles plus an `.srt` sidecar). The legacy boolean `caption: true`, which `/v3/videos` rejects, is never sent. The spec also records `engine`, `fallback_engine`, `engine_label`, `burned_in_captions`, and `config_overrides`.
+- **Cursor Render Command** (`buildRenderCommand`):
+  - It reads the engine and fallback from the ticket's `render_spec` (v1 tickets default to Avatar 6 -> Turbo) and tells Q never to replace the caption settings.
+  - After polling it collects `video_url` (clean), `captioned_video_url`, `subtitle_url`, `thumbnail_url`, and any share URL. If no captioned URL comes back, Q says so and leaves it null; the clean URL never goes in the captioned slot.
+  - Write-back adds `heygen_captioned_video_url` to the `jsonb_strip_nulls(jsonb_build_object(...))` merge. The ticket's `pr_url` becomes the captioned URL, or the clean one when no captioned cut exists.
+
+### Migration 011 (`011_reel_captions_and_lorretta_handoff.sql`)
+- **`reel_metadata_keys()`** (immutable) is the single list of non-copy draft keys:
+  - the 010 `heygen_*` keys plus `heygen_captioned_video_url`
+  - `lorretta_handoff_status`, `lorretta_handoff_at`, `lorretta_sent_at`, `lorretta_video_cut`
+  - `google_drive_video_url`, `google_drive_folder_url`, `trello_card_url`
+
+  `lorretta_social_caption` is reviewed copy and is not on the list.
+- **`validate_render_metadata()`** now also checks `lorretta_handoff_status` (`dry_run | sending | sent | failed`), `lorretta_video_cut` (`captioned | clean`), ISO timestamps, and https for every URL key.
+- **`enforce_air_gap_recheck`** subtracts `reel_metadata_keys()` before comparing copy, so writing handoff and caption metadata keeps `critic_passed`; any copy edit still resets it.
+- **`merge_reel_metadata(task_id, patch, approve)`:**
+  - An atomic `draft_payload || patch` (a `null` value removes its key) that raises 22023 for any key outside the list, so it can never touch copy.
+  - With `approve`, it moves `awaiting_layne` to `approved`.
+  - `service_role` only; the handoff route and the acknowledgment callback call it after their own auth.
+- **Verified in a rolled-back block:** the merge kept the verdict and approved the mission; null removed a key; a copy key, a bad status, and a `javascript:` URL were rejected; a copy edit reset the mission to `qc_review`.
+
+### Lorretta handoff route (`POST /api/stratt/lorretta-handoff`, `src/lib/heygen/lorrettaServer.ts`)
+- **Auth and body:** owner-gated (`requireOwner()`), zod `{ task_id, prefer_clean_video?, dry_run?, resend? }`, service-role writes, `maxDuration = 90`. `GET` returns `{ make_configured, webhook_host, webhook_invalid, secret_configured }` and never returns the URL or the secret.
+- **Gates:**
+
+| Condition | Response |
+| --- | --- |
+| Not a Stoops reel mission | 422 `not_a_reel` |
+| Critic has not passed | 409 `critic_required` |
+| Status is not `awaiting_layne` or `approved` | 409 `task_not_ready` |
+| Draft fails parsing | 422 `invalid_reel_draft` |
+| No https captioned or clean video | 409 `video_not_ready` |
+| Already sent, without `resend: true` | 409 `lorretta_already_sent` |
+| A `sending` mark less than 2 minutes old | 409 `handoff_in_flight` |
+| Live mode without `STRATT_WEBHOOK_SECRET` | 503 `secret_not_configured` |
+
+- **Cut:** the captioned MP4 by default; `prefer_clean_video` picks the clean one. Each falls back to whichever cut exists.
+- **Dry run** (no `MAKE_LORRETTA_WEBHOOK_URL`, or `dry_run: true`): merges `lorretta_handoff_status: 'dry_run'`, `lorretta_handoff_at`, and `lorretta_video_cut`, and returns the exact packet. It never downgrades a mission that was already sent.
+- **Live delivery:**
+  1. Merge `sending`.
+  2. POST the packet with `x-stratt-webhook-secret` (60 s timeout).
+  3. On a 2xx response, read optional JSON `{ drive_file_url?, drive_folder_url?, trello_card_url? }`. Only https `drive.google.com` / `docs.google.com` and `trello.com` links are kept; the rest come back as `ignored_links`.
+  4. Merge `sent`, `lorretta_sent_at`, and the links (clearing any link Make.com did not return, so a resend never shows the old card), and approve the mission.
+  - **Failures:** a non-2xx response gives 502 `make_failed`; a timeout gives 504 `make_timeout`; a network error gives 502 `make_unreachable`. Each records `failed`.
+  - Plain `http` webhook URLs are accepted only for localhost (mock scenarios).
+
+### Outbound packet (STRATT -> Make.com)
+```json
+{
+  "packet_version": 1,
+  "task_id": "dca57420-dc74-4b82-aefb-1989e12d4042",
+  "brand": "Stoops Insurance",
+  "title": "Spokane Coverage Saga: Watch out for ice dams",
+  "filename_slug": "2026-12-28-spokane-coverage-saga-watch-out-for-ice-dams.mp4",
+  "series_format": "coverage_saga",
+  "target_duration_seconds": 25,
+  "video_url_to_archive": "https://files2.heygen.ai/...captioned.mp4?Expires=...",
+  "captioned_only": true,
+  "captioned_video_url": "https://files2.heygen.ai/...captioned.mp4?Expires=...",
+  "clean_video_url": "https://files2.heygen.ai/...mp4?Expires=...",
+  "subtitle_url": "https://files2.heygen.ai/...srt",
+  "video_url_expires_at": "2027-01-05T00:00:00.000Z",
+  "on_screen_caption_hook": "Watch out for ice dams",
+  "lorretta_social_caption": "South Hill winters are beautiful ... #Spokane #SouthHillSpokane ...",
+  "spoken_script": "See those giant icicles hanging off your gutters? ...",
+  "dispatched_at": "2026-12-28T21:21:14.589Z"
+}
+```
+- **`video_url_to_archive`** is `heygen_captioned_video_url ?? heygen_video_url`, or the reverse with `prefer_clean_video`. `captioned_only` is true when that file has burned-in subtitles.
+- **`filename_slug`** is `YYYY-MM-DD` (Pacific) plus the slugified title (`<series label>: <on-screen hook>`), with a `-clean` suffix for the clean cut.
+- **`video_url_expires_at`** comes from the signed URL's `Expires` parameter. HeyGen file links expire, so Make.com must download right away.
+- The packet holds only Critic-passed public reel copy and HeyGen file links, never policyholder data (Stoops Insurance air-gap).
+
+### Make.com scenario contract (4 modules)
+1. **Webhooks > Custom webhook.** Enable "Get request headers". Add a filter right after it: `x-stratt-webhook-secret` equals the stored `STRATT_WEBHOOK_SECRET`, otherwise stop. Point `MAKE_LORRETTA_WEBHOOK_URL` at this hook and set its data structure from the packet above. To download the MP4 for the next module, use an **HTTP > Get a file** helper on `video_url_to_archive`. It is a download step, not part of the contract.
+2. **Google Drive > Upload a file.** Folder: Lorretta's Stoops Insurance reels folder. File name: `filename_slug`. Data: the downloaded file. Map out `webViewLink` (file) and the folder link.
+3. **Trello > Create a card.** List: Lorretta's "Ready to post" list.
+   - Name: `title`
+   - Description: `lorretta_social_caption`, then `On-screen hook: {on_screen_caption_hook}`, the Drive link, and `subtitle_url` when present
+   - Due: optional
+   - Map out the card `url`.
+4. **Webhooks > Webhook response** (synchronous return). Status `200`, header `Content-Type: application/json`, body:
+   ```json
+   { "drive_file_url": "{{2.webViewLink}}", "drive_folder_url": "https://drive.google.com/drive/folders/<id>", "trello_card_url": "{{3.url}}" }
+   ```
+   STRATT waits up to 60 s.
+   - **Long uploads (90-second MP4s):** skip module 4, or let Make answer "Accepted". In that case finish with **HTTP > Make a request**: `POST https://<stratt-host>/api/webhooks/lorretta-ack`, header `x-stratt-webhook-secret: <STRATT_WEBHOOK_SECRET>`, JSON body `{ "task_id": "{{1.task_id}}", "drive_file_url": "{{2.webViewLink}}", "drive_folder_url": "...", "trello_card_url": "{{3.url}}" }`.
+
+### Async acknowledgment (`POST /api/webhooks/lorretta-ack`)
+- **Auth:** `authorizeWebhook` (`x-stratt-webhook-secret`, or an owner session for the simulator). A wrong secret gives 401 `invalid_secret`.
+- **Body:** zod `{ task_id, drive_file_url?, drive_folder_url?, trello_card_url? }`.
+- **Rules:**
+  - The mission must be a Stoops reel that went to Make.com: status `sending`, `sent`, or `failed`, since a timed-out send can still finish. A never-sent or dry-run mission gives 409 `handoff_not_sent`.
+  - At least one valid Drive or Trello link is required (422 `invalid_links`). Off-host or non-https links are ignored and reported.
+- **Effect:** merges the links, `sent`, and `lorretta_sent_at` (if unset), and approves an `awaiting_layne` mission.
+
+### ApprovalDrawer (`ReelStudioPanel`)
+- **Video Ready block:**
+  - Badges: Video Ready, plus "Burned-in captions" (or "No captioned cut").
+  - Links: **Captioned MP4 (Ready to Post)**, **Clean MP4**, and **Subtitles (.srt)** when present.
+  - "Copy Lorretta Handoff" defaults to the captioned link and lists the `.srt`.
+- **Lorretta handoff section:**
+  - A "make.com live" or "dry run mode" badge, a Captioned / Clean toggle, and the primary **Send to Lorretta (Drive + Trello)** button. It reads **Send to Lorretta (Dry Run)** until the webhook is set, and **Resend to Lorretta** after a send (with a confirm prompt).
+  - After sending: a **Sent to Lorretta** badge with time and cut, plus **Google Drive Master** and **Trello Card** links.
+  - Dry-run, sending, and failed notes; the last packet as collapsible JSON with "Copy packet JSON".
+- **Option B** shows the server-resolved look, voice, engine, and fallback, any env override, and config errors.
+- Buttons are 44px tall and full-width on phones; the toggle segments are 44px tall.
+
+### Voice tool 14: `send_reel_to_lorretta`
+- **Arguments:** `{ task_id_or_search, prefer_clean_video?, confirmed, confirmation_token? }`, executed by `/api/stratt/voice-tools` and declared in the Live token's locked tool list.
+- **Lookup:** a uuid, or words matched against the title, the on-screen hook, or the 3-second hook of rendered Stoops reels. Ambiguous matches give 409 with the options.
+- **Two steps** (Phase 2F HMAC token, 10 minutes):
+  - The token is bound to `{ task_id, cut, video_url, live, resend }`.
+  - The read-back names the reel title, whether it is the captioned cut, and whether it is a dry run or a resend.
+  - Confirming runs `sendLorrettaHandoff`. The persona lists it with the other two-step tools, and Stratt may now say a video exists only when a tool result shows its link.
+
+### Verified (`next start` on :3107; no HeyGen credits spent; Make.com mocked locally)
+- **Config:** the defaults resolved to Bearded Agent -- 1 / Bearded Agent / Avatar 6 with Turbo fallback. `HEYGEN_DEFAULT_AVATAR_ID=f0f13efb…` resolved to "Bearded Agent -- 3" (override listed), and re-queuing a queued ticket refreshed it to that `avatarId`.
+- **Render spec v2:** a scratch reel queued as 201 with `version: 2`, caption `{ file_format: srt, style: default }`, engine `heygen-avatar-6`, and fallback `heygen-avatar-6-turbo`. A repeat returned 200 with no refresh.
+- **Dry run** (no webhook), on the rendered ice-dam mission:
+  - 200 `dry_run` / `webhook_not_configured`, with the packet above using the clean cut (no captioned cut was rendered in 3A), filename `2026-12-28-spokane-coverage-saga-watch-out-for-ice-dams-clean.mp4`, and expiry `2027-01-05`.
+  - The mission stayed `awaiting_layne` with the Critic passed. Explicit `dry_run: true` reported `requested`.
+- **Guards:** unauthenticated 401, bad body 400, unknown task 404, non-reel 422.
+- **Acknowledgment guards:** after only a dry run, 409 `handoff_not_sent`; a wrong secret, 401.
+- **Voice:**
+  - An unconfirmed call returned `requires_verbal_confirmation: true` with the read-back "…the clean cut, because no captioned version was rendered. Make.com is not connected yet, so this is a dry run…". A bogus token returned a fresh preview, and the valid token ran the dry run.
+  - After a live send, the preview read "It already went to her on 2026-12-28, so this makes a second Drive file and card."
+- **Live send against a mock scenario** (`MAKE_LORRETTA_WEBHOOK_URL=http://127.0.0.1:3199/hook`):
+  - The secret header matched. A synchronous JSON response stored the Drive and Trello links, ignored an off-host `drive_folder_url`, and approved the mission with the Critic passed.
+  - A repeat send returned 409 `lorretta_already_sent`.
+  - A `resend` answered "Accepted" (`awaiting_links: true`) and cleared the old links. `lorretta-ack` with the secret then attached the new links and ignored a `javascript:` URL.
+- **UI** (headless Chrome, temp profile):
+  - Desktop: the captioned, clean, and `.srt` links with captioned placeholders, the ready state, a clean-cut send through the mock (toast, Sent badge, Drive Master and Trello Card links, packet JSON), and the clipboard handoff defaulting to the captioned link plus the `.srt`.
+  - At 390px: no horizontal overflow.
+- **Cleanup:** the Lorretta keys and caption placeholders were removed, the mission was restored to `awaiting_layne` (Critic passed, original `heygen_*` keys intact), and the scratch reel and its ticket were deleted. `Q-SPEC-SS-003` stays merged. `npm run lint` and `npm run build` pass.

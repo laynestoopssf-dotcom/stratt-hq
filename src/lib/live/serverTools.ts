@@ -5,6 +5,8 @@ import { StrattError } from "@/lib/api/errors";
 import { AGENT_NAME_PATTERN, agentLabel } from "@/lib/agents";
 import { prepareOutreachStep, sendOutreachStep, suppressPendingOutreach } from "@/lib/centravity/sender";
 import { STEP_LABELS, isOutreachClosed } from "@/lib/centravity/sequence";
+import { prepareLorrettaHandoff, reelTitle, sendLorrettaHandoff } from "@/lib/heygen/lorrettaServer";
+import { REEL_SKILL_ID, REEL_WORKSPACE, parseReelDraft } from "@/lib/heygen/reel";
 import { KDP_SKILL, createKdpProject } from "@/lib/kdp/promote";
 import { hasHardPii, stoopsAirGapFindings, touchedGuardrailLines, weakensGuardrails } from "@/lib/memory/guards";
 import { searchMemory, upsertMemory } from "@/lib/memory/server";
@@ -467,6 +469,99 @@ async function promoteToKdpStudio({ admin }: Ctx, args: Args<"promote_to_kdp_stu
 }
 
 // -----------------------------------------------------------------------------
+// Stoops Insurance reels -> Lorretta (two-step)
+// -----------------------------------------------------------------------------
+
+async function findRenderedReel(admin: Admin, query: string) {
+  if (UUID.test(query)) return query;
+  const term = searchTerm(query);
+  if (term.length < 2) throw new StrattError("invalid_request", "Say a few words from the reel's title or on-screen hook.", 400);
+  const { data, error } = await admin
+    .from("task_queue")
+    .select("id, title, status, draft_payload, updated_at")
+    .eq("workspace_id", REEL_WORKSPACE)
+    .eq("skill_name", REEL_SKILL_ID)
+    .not("draft_payload->>heygen_video_url", "is", null)
+    .or(`title.ilike.*${term}*,draft_payload->>on_screen_caption_hook.ilike.*${term}*,draft_payload->>hook_first_3s.ilike.*${term}*`)
+    .order("updated_at", { ascending: false })
+    .limit(6);
+  if (error) throw new StrattError("task_lookup_failed", error.message, 500);
+  if (!data.length) throw new StrattError("task_not_found", `No rendered Stoops Insurance reel matches "${term}".`, 404);
+  const ready = data.filter((task) => task.status === "approved" || task.status === "awaiting_layne");
+  const pick = data.length === 1 ? data[0] : ready.length === 1 ? ready[0] : null;
+  if (!pick) {
+    const label = (task: (typeof data)[number]) => {
+      const draft = parseReelDraft(task.draft_payload);
+      return draft ? reelTitle(draft) : clip(task.title, 50);
+    };
+    throw new StrattError(
+      "task_ambiguous",
+      `"${term}" matches ${data.length} rendered reels: ${data.map((task) => `${label(task)} (${task.status})`).join("; ")}. Ask which one.`,
+      409,
+    );
+  }
+  return pick.id;
+}
+
+async function sendReelToLorretta({ admin }: Ctx, args: Args<"send_reel_to_lorretta">): Promise<VoiceToolResponse> {
+  const taskId = await findRenderedReel(admin, args.task_id_or_search);
+  const preferClean = args.prefer_clean_video ?? false;
+  const { packet, handoff, config } = await prepareLorrettaHandoff(admin, { taskId, preferClean });
+  const cut = packet.captioned_only ? "captioned" : "clean";
+  const live = config.make_configured;
+  const resend = live && handoff.status === "sent";
+
+  const scope = "send_reel_to_lorretta";
+  const payload = { task_id: taskId, cut, video_url: packet.video_url_to_archive, live, resend };
+  const cutPhrase =
+    cut === "captioned"
+      ? "the captioned cut with burned-in subtitles"
+      : preferClean
+        ? "the clean cut without subtitles"
+        : "the clean cut, because no captioned version was rendered";
+  const readBack = [
+    `Sending "${packet.title}" to Lorretta for Google Drive and Trello: ${cutPhrase}.`,
+    resend ? `It already went to her${handoff.sentAt ? ` on ${handoff.sentAt.slice(0, 10)}` : ""}, so this makes a second Drive file and card.` : "",
+    live ? "" : "Make.com is not connected yet, so this is a dry run and nothing leaves STRATT.",
+    "Confirm?",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const details = {
+    title: packet.title,
+    filename: packet.filename_slug,
+    cut,
+    captioned_available: Boolean(packet.captioned_video_url),
+    mode: live ? "live" : "dry_run",
+    previously_sent_at: handoff.sentAt,
+    video_link_expires_at: packet.video_url_expires_at,
+  };
+
+  if (!args.confirmed) return preview(scope, payload, readBack, details);
+  if (!verifyConfirmation(scope, payload, args.confirmation_token)) {
+    return preview(scope, payload, readBack, details, "Missing or stale confirmation_token. Read this back and ask Layne again; nothing was sent.");
+  }
+
+  const result = await sendLorrettaHandoff(admin, { taskId, preferClean, resend });
+  const linked = [result.links.google_drive_video_url ? "Drive" : null, result.links.trello_card_url ? "Trello" : null].filter(Boolean);
+  return {
+    summary:
+      result.mode === "dry_run"
+        ? `dry run: ${clip(packet.title, 40)}`
+        : `sent to Lorretta${linked.length ? ` (${linked.join(" + ")})` : ", links pending"}`,
+    output: {
+      mode: result.mode,
+      title: packet.title,
+      cut,
+      filename: packet.filename_slug,
+      task_status: result.task_status,
+      links: result.links,
+      awaiting_links: result.awaiting_links,
+    },
+  };
+}
+
+// -----------------------------------------------------------------------------
 
 const HANDLERS: { [T in ServerToolName]: (ctx: Ctx, args: Args<T>) => Promise<VoiceToolResponse> } = {
   remember_executive_note: rememberExecutiveNote,
@@ -476,6 +571,7 @@ const HANDLERS: { [T in ServerToolName]: (ctx: Ctx, args: Args<T>) => Promise<Vo
   manage_pipeline_deal: managePipelineDeal,
   send_approved_outreach: sendApprovedOutreach,
   promote_to_kdp_studio: promoteToKdpStudio,
+  send_reel_to_lorretta: sendReelToLorretta,
 };
 
 /** Validates model-supplied args server-side and runs the tool. Throws StrattError for API-shaped failures. */

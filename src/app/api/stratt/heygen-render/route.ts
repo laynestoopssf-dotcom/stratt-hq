@@ -2,10 +2,18 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireOwner } from "@/lib/auth/requireOwner";
 import { apiError, errorResponse } from "@/lib/api/errors";
-import { queueRenderTicket } from "@/lib/heygen/render";
+import type { HeyGenRenderConfig } from "@/lib/heygen/config";
+import { queueRenderTicket, serverRenderConfig } from "@/lib/heygen/render";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
 const bodySchema = z.object({ task_id: z.uuid() });
+
+/** Effective Bearded Agent look, voice, and engine (code defaults + HEYGEN_DEFAULT_* overrides). Non-secret ids only. */
+export async function GET() {
+  const auth = await requireOwner();
+  if (!auth.ok) return auth.response;
+  return NextResponse.json(serverRenderConfig() satisfies HeyGenRenderConfig, { headers: { "Cache-Control": "no-store" } });
+}
 
 /** Queues (or reuses) the dev_handoffs HeyGen render ticket for a Critic-passed Bearded Agent reel. No credits are spent here. */
 export async function POST(request: Request) {

@@ -1,10 +1,5 @@
 import { z } from "zod";
-import {
-  HEYGEN_AVATAR_GROUP_ID,
-  HEYGEN_DEFAULT_LOOK,
-  HEYGEN_RENDER_DEFAULTS,
-  HEYGEN_VOICE,
-} from "./config";
+import { HEYGEN_AVATAR_GROUP_ID, HEYGEN_RENDER_DEFAULTS, type HeyGenRenderConfig } from "./config";
 
 export const REEL_SKILL_ID = "bearded_agent_heygen_reel";
 export const REEL_WORKSPACE = "stoops_spokane";
@@ -37,12 +32,13 @@ export const reelDraftSchema = z.object({
 export type ReelDraft = z.infer<typeof reelDraftSchema>;
 
 /**
- * draft_payload keys written after a render. The air-gap trigger (migration 010) validates these and lets
- * them change without resetting the Critic verdict; every other key is reviewed copy.
+ * draft_payload keys written after a render. The air-gap trigger (migrations 010/011, public.reel_metadata_keys())
+ * validates these and lets them change without resetting the Critic verdict; every other key is reviewed copy.
  */
 export const RENDER_KEYS = [
   "heygen_video_id",
   "heygen_video_url",
+  "heygen_captioned_video_url",
   "heygen_share_url",
   "heygen_thumbnail_url",
   "heygen_subtitle_url",
@@ -125,14 +121,20 @@ export function parseReelDraft(payload: unknown): ReelDraft | null {
 
 export type RenderMetadata = {
   videoId: string | null;
+  /** Clean MP4 without subtitles. */
   videoUrl: string | null;
+  /** MP4 with burned-in subtitles: the cut Lorretta posts. */
+  captionedVideoUrl: string | null;
+  subtitleUrl: string | null;
   shareUrl: string | null;
   thumbnailUrl: string | null;
   renderedAt: string | null;
+  renderEngine: string | null;
   specCode: string | null;
 };
 
-const httpsOrNull = (value: unknown) => (typeof value === "string" && /^https:\/\/\S+$/.test(value) ? value : null);
+export const httpsOrNull = (value: unknown) =>
+  typeof value === "string" && value.length <= 2000 && /^https:\/\/[^\s<>"]+$/.test(value) ? value : null;
 
 export function renderMetadata(payload: unknown): RenderMetadata {
   const record = payload && typeof payload === "object" && !Array.isArray(payload) ? (payload as Record<string, unknown>) : {};
@@ -140,20 +142,30 @@ export function renderMetadata(payload: unknown): RenderMetadata {
   return {
     videoId: str(record.heygen_video_id),
     videoUrl: httpsOrNull(record.heygen_video_url),
+    captionedVideoUrl: httpsOrNull(record.heygen_captioned_video_url),
+    subtitleUrl: httpsOrNull(record.heygen_subtitle_url),
     shareUrl: httpsOrNull(record.heygen_share_url),
     thumbnailUrl: httpsOrNull(record.heygen_thumbnail_url),
     renderedAt: str(record.heygen_rendered_at),
+    renderEngine: str(record.heygen_render_engine),
     specCode: str(record.heygen_spec_code),
   };
 }
 
+/** The file to hand Lorretta: the captioned cut unless the clean one is asked for (or is all there is). */
+export function handoffVideo(render: RenderMetadata, preferClean = false) {
+  const url = preferClean ? (render.videoUrl ?? render.captionedVideoUrl) : (render.captionedVideoUrl ?? render.videoUrl);
+  if (!url) return null;
+  return { url, cut: url === render.captionedVideoUrl ? ("captioned" as const) : ("clean" as const) };
+}
+
 /** Clean paste for HeyGen Creative Studio: script box, avatar/framing notes, and optional cutaways. */
-export function buildStudioPacket(draft: ReelDraft) {
+export function buildStudioPacket(draft: ReelDraft, config: HeyGenRenderConfig) {
   const format = SERIES_FORMATS[draft.series_format];
   const cues = draft.seedance_broll_cues?.filter((cue) => cue.trim()) ?? [];
   return [
     `HEYGEN STUDIO PACKET - ${format.label} (${draft.target_duration_seconds}s)`,
-    `Avatar: ${HEYGEN_DEFAULT_LOOK.name} | Voice: ${HEYGEN_VOICE.name} | ${HEYGEN_RENDER_DEFAULTS.engine_label} | ${HEYGEN_RENDER_DEFAULTS.aspect_ratio} ${HEYGEN_RENDER_DEFAULTS.dimensions}`,
+    `Avatar: ${config.look.name} | Voice: ${config.voice.name} | ${config.engine_label} | ${HEYGEN_RENDER_DEFAULTS.aspect_ratio} ${HEYGEN_RENDER_DEFAULTS.dimensions} | Captions: burned-in`,
     "",
     "SCRIPT (paste into the script box as-is):",
     draft.spoken_script.trim(),
@@ -169,11 +181,13 @@ export function buildStudioPacket(draft: ReelDraft) {
 }
 
 /** Hand-off for Lorretta: caption with hashtags, the burned-in hook, and the video link once rendered. */
-export function buildSocialPacket(draft: ReelDraft, render: RenderMetadata) {
-  const link = render.shareUrl ?? render.videoUrl;
+export function buildSocialPacket(draft: ReelDraft, render: RenderMetadata, preferClean = false) {
+  const video = handoffVideo(render, preferClean);
+  const link = video?.url ?? render.shareUrl;
   return [
     `STOOPS INSURANCE - ${SERIES_FORMATS[draft.series_format].label} (${draft.target_duration_seconds}s, 9:16)`,
-    `Video: ${link ?? "pending render"}`,
+    `Video${video ? (video.cut === "captioned" ? " (captioned, ready to post)" : " (clean, no subtitles)") : ""}: ${link ?? "pending render"}`,
+    ...(render.subtitleUrl ? [`Subtitles (.srt): ${render.subtitleUrl}`] : []),
     `On-screen hook: ${draft.on_screen_caption_hook.trim()}`,
     "",
     "Caption (Instagram / Facebook / TikTok):",
@@ -181,11 +195,13 @@ export function buildSocialPacket(draft: ReelDraft, render: RenderMetadata) {
   ].join("\n");
 }
 
+type RenderSpecInput = { taskId: string; scriptSha256: string; config: HeyGenRenderConfig };
+
 /** Stored on the dev_handoffs render ticket; `mcp_args` is passed to create_video_from_avatar unchanged. */
-export function buildRenderSpec(draft: ReelDraft, { taskId, scriptSha256 }: { taskId: string; scriptSha256: string }) {
+export function buildRenderSpec(draft: ReelDraft, { taskId, scriptSha256, config }: RenderSpecInput) {
   const title = draft.on_screen_caption_hook.trim().split(/\s+/).slice(0, 6).join(" ");
   return {
-    version: 1,
+    version: 2,
     source_task_id: taskId,
     series_format: draft.series_format,
     target_duration_seconds: draft.target_duration_seconds,
@@ -196,22 +212,26 @@ export function buildRenderSpec(draft: ReelDraft, { taskId, scriptSha256 }: { ta
     resolution: HEYGEN_RENDER_DEFAULTS.resolution,
     dimensions: HEYGEN_RENDER_DEFAULTS.dimensions,
     avatar_group_id: HEYGEN_AVATAR_GROUP_ID,
-    avatar_id: HEYGEN_DEFAULT_LOOK.id,
-    avatar_look_name: HEYGEN_DEFAULT_LOOK.name,
-    voice_id: HEYGEN_VOICE.id,
-    voice_name: HEYGEN_VOICE.name,
-    engine: HEYGEN_RENDER_DEFAULTS.engine,
+    avatar_id: config.look.id,
+    avatar_look_name: config.look.name,
+    voice_id: config.voice.id,
+    voice_name: config.voice.name,
+    engine: { type: config.engine },
+    engine_label: config.engine_label,
+    fallback_engine: config.fallback_engine ? { type: config.fallback_engine } : null,
+    burned_in_captions: true,
+    config_overrides: config.overrides,
     mcp_tool: "create_video_from_avatar",
     mcp_args: {
-      avatarId: HEYGEN_DEFAULT_LOOK.id,
+      avatarId: config.look.id,
       title,
       script: draft.spoken_script.trim(),
-      voiceId: HEYGEN_VOICE.id,
-      voiceSettings: { engine_settings: HEYGEN_VOICE.engine_settings },
+      voiceId: config.voice.id,
+      voiceSettings: { engine_settings: config.voice.engine_settings },
       aspectRatio: HEYGEN_RENDER_DEFAULTS.aspect_ratio,
       resolution: HEYGEN_RENDER_DEFAULTS.resolution,
       fit: HEYGEN_RENDER_DEFAULTS.fit,
-      engine: HEYGEN_RENDER_DEFAULTS.engine,
+      engine: { type: config.engine },
       motionPrompt: draft.avatar_motion_and_framing.trim().slice(0, 500),
       caption: HEYGEN_RENDER_DEFAULTS.caption,
       outputFormat: HEYGEN_RENDER_DEFAULTS.output_format,
