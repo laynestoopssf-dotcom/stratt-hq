@@ -199,8 +199,10 @@ export type Database = {
           brief: string
           created_at: string
           diff_summary: string | null
+          handoff_kind: string
           id: string
           pr_url: string | null
+          render_spec: Json | null
           source_task_id: string | null
           spec_code: string
           status: Database["public"]["Enums"]["handoff_status"]
@@ -214,8 +216,10 @@ export type Database = {
           brief?: string
           created_at?: string
           diff_summary?: string | null
+          handoff_kind?: string
           id?: string
           pr_url?: string | null
+          render_spec?: Json | null
           source_task_id?: string | null
           spec_code: string
           status?: Database["public"]["Enums"]["handoff_status"]
@@ -228,8 +232,10 @@ export type Database = {
           brief?: string
           created_at?: string
           diff_summary?: string | null
+          handoff_kind?: string
           id?: string
           pr_url?: string | null
+          render_spec?: Json | null
           source_task_id?: string | null
           spec_code?: string
           status?: Database["public"]["Enums"]["handoff_status"]
@@ -884,6 +890,7 @@ export type Database = {
         }[]
       }
       stratt_sla_sweep: { Args: Record<PropertyKey, never>; Returns: number }
+      validate_render_metadata: { Args: { payload: Json }; Returns: boolean }
     }
     Enums: {
       handoff_status: "queued" | "in_progress" | "pr_open" | "merged"

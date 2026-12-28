@@ -688,3 +688,104 @@ The new tools run server-side through `POST /api/stratt/voice-tools { tool, args
   - `manage_pipeline_deal`: an invalid stage gave 422 listing the valid stages. `$900` plus a note was applied. "Demo Booked" (by label) suppressed steps 2 and 3. A Stoops note with a policy number gave 422.
   - `promote_to_kdp_studio`: an existing pack returned `created: false`; a new pack created a project with 48 plates, and repeating it by uuid returned the same project (deleted afterward).
 - **Cleanup:** all test memories, call logs, the test prospect, and the test project were deleted; `agent_runs` ledger rows were kept. `npm run lint` and `npm run build` pass.
+
+## 17. Phase 3A: Stoops Insurance "Bearded Agent" HeyGen Reels, Studio Packets, Q-MCP Render Loop
+
+**No HeyGen API key exists anywhere in this repo.** Renders run in Cursor through the HeyGen Remote MCP (`https://mcp.heygen.com/mcp/v1/`, OAuth), so they draw from Layne's HeyGen Pro plan credits. The web app never calls HeyGen. It drafts, gates, and packages the reel, and queues a ticket that Q executes from Cursor.
+
+### Step 0: avatar and voice config (`src/lib/heygen/config.ts`, `docs/HEYGEN_AVATAR_CONFIG.md`)
+- **Discovery** was read-only (no render): `get_current_user`, avatar groups/looks, and voices.
+- **Default:** look `7084844ecc1648c6a1243a1d5702c8b9` ("Bearded Agent -- 1", digital twin, portrait) in group `9a8c865030734b909f917f811d824896`, with voice `acbc39daa790436486d257aae53a1a58` ("Bearded Agent", `heygen_voice` / `heygen-voice-1`). Eight alternate looks are listed in the config and the doc.
+- **Engine:** the MCP schema offers `heygen-avatar-6-turbo` (the MCP default), `heygen-avatar-6`, and `avatar_iii`. Avatar IV is not exposed, and `get_avatar_look` returns no `supported_engines`. The config pins **Avatar 6** (`heygen-avatar-6`), with a documented fallback to Turbo, then `avatar_iii`.
+- **Render defaults:** 9:16, 1080p (1080x1920), `fit: cover`, SRT captions, MP4.
+- `AVATAR-BEARDED-AGENT.md` at the repo root is the HeyGen skill's avatar file (same ids).
+
+### Playbook (`skills/stoops_spokane/bearded-agent-heygen-reel.md`)
+- **Skill id:** `bearded_agent_heygen_reel`, Stoops Insurance vault only.
+- **Series formats:**
+
+| `series_format` | Duration |
+| --- | --- |
+| `monday_manifesto` | 60–120 s |
+| `coverage_saga` | 20–45 s |
+| `wheres_jake_wednesday` | 20–30 s |
+| `community_spotlight` | 20–35 s |
+
+- **Output fields:** `series_format` (enum), `target_duration_seconds` (integer 18–120), `hook_first_3s`, `spoken_script` (clean TTS text only), `avatar_motion_and_framing`, `seedance_broll_cues` (optional, up to 6), `on_screen_caption_hook` (6 words max), `lorretta_social_caption` (with Spokane hashtags), and `compliance_self_check`.
+- **Air-gap wall:** no policyholder PII, SSNs, DOBs, policy numbers, premium or quote figures, binding or coverage guarantees ("you're covered", deductibles), and no cross-brand mentions (Centravity, Bearded Apparel, Little Blueberry, Neon Safari). These are listed in `forbidden_terms` and the playbook body.
+- `local-video-and-partner-hook.md` was narrowed to phone-filmed videos plus a partner check-in, and points avatar reels to the new skill.
+- YAML gotcha: an unquoted `": "` inside a frontmatter string ("Nested mappings are not allowed") made the skills loader return 500. All 10 playbooks now parse-check clean.
+
+### Loader, drafter, and Critic
+- **Loader** (`src/lib/skills/loader.ts`): `output_fields` now support `type: integer`, `enum`, `minimum`/`maximum`, and `optional` (default false).
+- **Drafter:** the Gemini response schema emits integer and enum types and leaves optional fields out of `required`. `Draft` values are `string | string[] | number`.
+- **Critic:** skips absent optional fields, checks integer ranges and enums, and for the reel skill appends the deterministic `reelPreflight()` (`src/lib/heygen/reel.ts`) results to the Gemini verdict. Pre-flight checks:
+  - duration inside the format's range
+  - no symbols, emoji, parentheses, URLs, @handles, or ALL-CAPS labels in `spoken_script` (HeyGen reads them aloud)
+  - a word rate of 1.9–3.1 words per second for the target duration
+  - a hook of 12 words or fewer, and a script that opens with it
+  - a caption hook of 6 words or fewer
+  - at least one Spokane hashtag in the social caption
+
+### Migration 010 (`010_heygen_render_tickets.sql`)
+- **`dev_handoffs`:** adds `handoff_kind` (`code | heygen_render`, default `code`) and `render_spec jsonb`.
+  - The `dev_handoffs_render_spec_chk` check requires a render ticket to have an object spec with a `spoken_script` (1–4000 characters), an `mcp_args` object, `aspect_ratio = '9:16'`, and a `source_task_id`. Code tickets must have a null spec.
+  - The partial unique index `dev_handoffs_render_source_uniq` allows one render ticket per source mission.
+- **`validate_render_metadata(jsonb)`** (immutable): every `heygen_*` draft key must be a string. `heygen_video_id` must match `^[A-Za-z0-9_-]{6,128}$`, `heygen_rendered_at` must be ISO UTC, `heygen_render_engine` a slug, and `heygen_spec_code` must match `^Q-SPEC-XX-NNN`. Every other key must be an `https://` URL of at most 2000 characters. Postgres caps regex repetition counts at 255, so the URL length is a `length()` check, not `{1,2000}`.
+- **`enforce_air_gap_recheck`** was replaced:
+  - Invalid render metadata raises 23514.
+  - The trigger compares `draft_payload` minus the render keys. Writing only `heygen_*` keys keeps `critic_passed` and status; any copy change still resets the Critic verdict and sends the mission back to `qc_review`.
+- The Stoops supervisor card gains the `heygen_reel_scripting` capability and the skill. Types were regenerated.
+
+### Render ticket route (`POST /api/stratt/heygen-render`, `src/lib/heygen/render.ts`)
+- Owner-gated (`requireOwner()`), zod `{ task_id: uuid }`, service-role writes, `no-store`.
+- **Gates:**
+
+| Condition | Response |
+| --- | --- |
+| Not a Stoops reel mission | 422 `not_a_reel` |
+| Critic has not passed | 409 `critic_required` |
+| Status is not `awaiting_layne` or `approved` | 409 `task_not_ready` |
+| Draft fails parsing or pre-flight | 422 `invalid_reel_draft` |
+
+- **Spec:** `buildRenderSpec()` stores the script, its sha256 and word count, format, duration, 9:16/1080p/1080x1920, the avatar and voice ids and names, the engine, `mcp_tool: create_video_from_avatar`, and the exact `mcp_args` (title is the caption hook).
+- **Idempotency per `source_task_id`:**
+  - Same script sha: returns the existing ticket (200, `created: false`).
+  - A still-queued ticket with a different sha: refreshed in place.
+  - A ticket past `queued`: returned with `stale: true`.
+  - A unique-index race (23505) refetches the winner. New tickets return 201 with the next `Q-SPEC-SS-NNN` code.
+
+### Cursor Render Command (`buildRenderCommand()` in `src/lib/qRelay.ts`)
+It opens with Layne's verbatim headline ("Execute HeyGen render ticket `<spec_code>`: read the approved `spoken_script` from `dev_handoffs` via Supabase MCP, render it in 9:16 1080p using `heygen` OAuth MCP…"), then gives Q these steps:
+1. Join the ticket to its mission and stop if the Critic verdict, status, or live script no longer match the spec. Otherwise set the ticket to `in_progress`.
+2. Call `create_video_from_avatar` with `render_spec->'mcp_args'` verbatim, never with `HEYGEN_API_KEY`. Retry once with Avatar 6 Turbo if the engine is rejected.
+3. Poll `get_video` every 30 s. On failure, report and stop.
+4. Write back only `heygen_*` keys with `draft_payload || jsonb_strip_nulls(jsonb_build_object(...))`, so the Critic verdict survives.
+5. Mark the ticket `merged` with `pr_url` set to the video URL.
+
+`buildCursorCommand()` delegates to it for render tickets. The relay `HandoffCard` shows a "HeyGen render" badge, "Copy Render Command", and "Open rendered video".
+
+### ApprovalDrawer: `ReelStudioPanel` (`src/components/heygen/ReelStudioPanel.tsx`)
+The panel is shown for Stoops `bearded_agent_heygen_reel` missions. It shows the format, duration, and 9:16 1080p badges. The copy and queue actions stay locked until the Critic passes, and while the draft has unsaved edits.
+- **Option A, HeyGen Studio ($0 web paste):**
+  - "Copy HeyGen Studio Packet": script, avatar/voice/engine line, framing, b-roll cutaways, and the on-screen hook.
+  - "Copy Lorretta Social Packet": caption, hashtags, and the video URL once one exists.
+- **Option B, Queue HeyGen Render (Q MCP):** creates or reuses the ticket and copies the Cursor Render Command in the same tap. A Realtime subscription on `source_task_id` keeps the ticket code and status badge live, and a warning appears when the ticket is stale.
+- **Video Ready:** when `heygen_video_url` or `heygen_share_url` is set, an emerald badge appears with Watch video, Download MP4, and "Copy Lorretta Handoff (Video + Caption)".
+- **iPhone:** Safari drops clipboard writes made after an `await`. Copies that wait on the network pass a promise-backed `ClipboardItem` synchronously inside the tap, with a `writeText` fallback. The queue result is applied only after both the request and the copy settle. Buttons are 44px tall and full-width on phones.
+
+### Voice
+The Boardroom persona routes Stoops avatar-reel requests to `bearded_agent_heygen_reel` and never claims a video is rendered. The `dispatch_mission` `skill_id` description lists the skill. The skills feed returns 10 playbooks.
+
+### Verified (`next start` on :3107, no HeyGen credits spent)
+- **Live dispatch:** "Stratt, draft a 25-second Spokane winter ice-dam Coverage Saga reel for Stoops Insurance." with no `skill_id` was routed by `stratt_core` to `bearded_agent_heygen_reel`. The Stoops Critic passed it at 0.98 (minimum 0.95) on the first attempt: `coverage_saga`, 25 s, 73 words, Spokane hashtags. Mission `dca57420…` was left `awaiting_layne`.
+- **Render route:**
+  - Unauthenticated gave 401, a bad body 400, and an unknown task 404.
+  - The first queue returned 201 `Q-SPEC-SS-003`; the repeat returned 200 `created: false` with the same ticket.
+  - A non-reel mission gave 422 `not_a_reel`, and a Critic-failed reel gave 409 `critic_required`.
+- **Pre-flight:** a deliberately bad draft scored 0 and failed every rule: the "you're covered" forbidden term, 90 s for a Coverage Saga, emoji and `(pause)` in the script, the word rate, the hook mismatch, a 9-word caption, and no Spokane hashtag.
+- **Trigger** (rolled back): writing only render keys kept `approved / critic_passed`. A `javascript:` URL and a malformed video id were rejected with 23514. A copy edit reset the mission to `qc_review`.
+- **UI** (headless Chrome, temp profile):
+  - The desktop Studio packet and Render Command clipboard contents were verified verbatim. The ticket badge followed Realtime from Queued to In Progress and back.
+  - On a 390px phone, the Video Ready block had no horizontal overflow and the Lorretta handoff copied the video URL, caption, and hashtags. The placeholder render keys were removed afterward, and the Critic verdict held.
+- **Left in place:** the mission (`awaiting_layne`) and ticket `Q-SPEC-SS-003` (`queued`). Pasting its Render Command into Cursor is the explicit step that spends credits. `npm run lint` and `npm run build` pass.

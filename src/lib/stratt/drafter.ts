@@ -5,35 +5,57 @@ import { hasCustomName } from "@/lib/agents";
 import type { Skill } from "@/lib/skills/loader";
 import type { Tables } from "@/types/database";
 
-export type Draft = Record<string, string | string[]>;
+export type Draft = Record<string, string | string[] | number>;
 
 function draftSchemas(skill: Skill) {
-  const shape: Record<string, z.ZodType<string | string[]>> = {};
+  const shape: Record<string, z.ZodType<string | string[] | number | undefined>> = {};
   const properties: Record<string, unknown> = {};
 
   for (const field of skill.output_fields) {
     const limit =
       (field.max_chars ? ` ${field.type === "string" ? "At most" : "Each item at most"} ${field.max_chars} characters.` : "") +
       (field.must_include?.length ? ` Must contain verbatim: ${field.must_include.map((phrase) => JSON.stringify(phrase)).join(", ")}.` : "");
-    if (field.type === "string") {
-      shape[field.name] = z.string().min(1);
-      properties[field.name] = { type: "string", description: field.description + limit };
+    if (field.type === "integer") {
+      let number = z.number().int();
+      if (field.minimum !== undefined) number = number.min(field.minimum);
+      if (field.maximum !== undefined) number = number.max(field.maximum);
+      shape[field.name] = field.optional ? number.optional() : number;
+      properties[field.name] = {
+        type: "integer",
+        description: field.description,
+        ...(field.minimum !== undefined ? { minimum: field.minimum } : {}),
+        ...(field.maximum !== undefined ? { maximum: field.maximum } : {}),
+      };
+    } else if (field.type === "string") {
+      const text = field.enum ? z.enum(field.enum as [string, ...string[]]) : z.string().min(1);
+      shape[field.name] = field.optional ? text.optional() : text;
+      properties[field.name] = {
+        type: "string",
+        description: field.description + limit,
+        ...(field.enum ? { enum: field.enum } : {}),
+      };
     } else {
-      shape[field.name] = z.array(z.string().min(1)).min(1);
+      const items = z.array(z.string().min(1));
+      shape[field.name] = field.optional ? items.optional() : items.min(1);
       properties[field.name] = {
         type: "array",
         items: { type: "string" },
         description: field.description + limit,
-        ...(field.min_items ? { minItems: field.min_items } : {}),
+        ...(field.min_items && !field.optional ? { minItems: field.min_items } : {}),
         ...(field.max_items ? { maxItems: field.max_items } : {}),
       };
     }
   }
 
   const names = skill.output_fields.map((field) => field.name);
+  const required = skill.output_fields.filter((field) => !field.optional).map((field) => field.name);
   return {
-    schema: z.object(shape) as z.ZodType<Draft>,
-    jsonSchema: { type: "object", properties, required: names, propertyOrdering: names },
+    schema: z.object(shape).transform((draft) => {
+      const out: Draft = {};
+      for (const [key, value] of Object.entries(draft)) if (value !== undefined) out[key] = value;
+      return out;
+    }) as unknown as z.ZodType<Draft>,
+    jsonSchema: { type: "object", properties, required, propertyOrdering: names },
   };
 }
 

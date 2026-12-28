@@ -15,6 +15,7 @@ import {
   ShieldQuestion,
   XCircle,
 } from "lucide-react";
+import { ReelStudioPanel } from "@/components/heygen/ReelStudioPanel";
 import { OutreachComposer } from "@/components/outreach/OutreachComposer";
 import { Drawer } from "@/components/ui/Drawer";
 import { Badge } from "@/components/ui/Badge";
@@ -26,6 +27,7 @@ import type { CriticResult } from "@/lib/stratt/types";
 import { WORKSPACES, humanize } from "@/lib/workspaces";
 import { shortId, timeAgo } from "@/lib/format";
 import { buildCursorCommand } from "@/lib/qRelay";
+import { REEL_SKILL_ID, REEL_WORKSPACE } from "@/lib/heygen/reel";
 import type { Json, Tables, TablesUpdate } from "@/types/database";
 import { TASK_STATUS_COLORS } from "./taskStatus";
 
@@ -174,6 +176,7 @@ export function ApprovalDrawer({ task, supervisorName, onClose, onPatched }: App
 
   const isKdpPack = task.workspace_id === "little_blueberry" && task.skill_name === "kdp_book_production_pack";
   const isOutreach = task.workspace_id === "centravity" && task.skill_name === "cold_demo_outreach" && Boolean(task.deal_id);
+  const isReel = task.workspace_id === REEL_WORKSPACE && task.skill_name === REEL_SKILL_ID;
 
   async function openInBookStudio() {
     if (!task) return;
@@ -294,6 +297,8 @@ export function ApprovalDrawer({ task, supervisorName, onClose, onPatched }: App
         )}
 
         {isOutreach && <OutreachComposer key={task.id} task={task} onPatched={onPatched} />}
+
+        {isReel && <ReelStudioPanel key={task.id} task={task} dirty={dirty} />}
 
         <section>
           <div className="mb-2 flex items-center justify-between">

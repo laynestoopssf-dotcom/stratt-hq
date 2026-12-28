@@ -2,7 +2,7 @@
 skill_id: local_video_and_partner_hook
 workspace_id: stoops_spokane
 title: Local Video + Partner Hook
-description: The Bearded Agent Spokane community video script (Monday Manifesto or local story) plus a realtor/lender referral partner check-in.
+description: A phone-filmed Bearded Agent community video (script plus shot list) bundled with a realtor/lender referral partner check-in. Use bearded_agent_heygen_reel instead for HeyGen avatar reels.
 default_directive: Write this week's Monday Manifesto video spotlighting a Spokane small business, plus a check-in message for our realtor partners.
 forbidden_terms:
   - policy number

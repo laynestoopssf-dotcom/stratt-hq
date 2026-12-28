@@ -29,6 +29,7 @@ export function HandoffCard({ handoff, onPatched }: { handoff: Handoff; onPatche
   const [editing, setEditing] = useState<{ status: HandoffStatus; prUrl: string; summary: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
+  const isRender = handoff.handoff_kind === "heygen_render";
 
   async function patch(body: Omit<QSpecPatch, "id">) {
     setSaving(true);
@@ -80,6 +81,7 @@ export function HandoffCard({ handoff, onPatched }: { handoff: Handoff; onPatche
         <code className="font-mono text-sm font-semibold text-ink">{handoff.spec_code}</code>
         <Badge color={HANDOFF_COLORS[handoff.status]}>{humanize(handoff.status)}</Badge>
         <Badge color={workspace.accent}>{workspace.label}</Badge>
+        {isRender && <Badge color="#a78bfa">HeyGen render</Badge>}
         {handoff.source_task_id && (
           <span className="font-mono text-[10px] text-ink-faint">from mission {shortId(handoff.source_task_id)}</span>
         )}
@@ -128,7 +130,7 @@ export function HandoffCard({ handoff, onPatched }: { handoff: Handoff; onPatche
               className="mt-1 inline-flex items-center gap-1 text-xs text-signal-cyan hover:underline"
             >
               <ExternalLink className="h-3 w-3" />
-              Open pull request
+              {isRender ? "Open rendered video" : "Open pull request"}
             </a>
           )}
         </div>
@@ -141,7 +143,7 @@ export function HandoffCard({ handoff, onPatched }: { handoff: Handoff; onPatche
           className="flex items-center gap-1.5 rounded-md border border-signal-cyan/40 px-2.5 py-1.5 text-[11px] font-medium text-signal-cyan transition hover:bg-signal-cyan/10"
         >
           {copied ? <Check className="h-3.5 w-3.5" /> : <ClipboardCopy className="h-3.5 w-3.5" />}
-          Copy Cursor MCP Command
+          {isRender ? "Copy Render Command" : "Copy Cursor MCP Command"}
         </button>
 
         <div className="flex rounded-md border border-line p-0.5" role="group" aria-label="Ticket status">

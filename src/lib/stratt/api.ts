@@ -56,6 +56,9 @@ const ERROR_TITLES: Record<string, string> = {
   invalid_name: "Invalid agent name",
   pr_url_required: "PR URL required",
   spec_code_taken: "Spec code already exists",
+  not_a_reel: "Not a Bearded Agent reel",
+  task_not_ready: "Mission is not ready to render",
+  invalid_reel_draft: "Reel draft is incomplete",
   network: "Network error",
 };
 

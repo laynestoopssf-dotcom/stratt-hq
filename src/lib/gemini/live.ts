@@ -98,7 +98,11 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
       properties: {
         directive: { type: "string", description: "The directive in Layne's words, as a complete instruction." },
         workspace_id: { type: "string", enum: WORKSPACE_IDS, description: "Target vault if Layne named one." },
-        skill_id: { type: "string", description: "Exact playbook skill_id if Layne named a playbook." },
+        skill_id: {
+          type: "string",
+          description:
+            "Exact playbook skill_id if Layne named a playbook or format, e.g. bearded_agent_heygen_reel for any Stoops Insurance Bearded Agent reel or video script.",
+        },
       },
       required: ["directive"],
     },
@@ -267,6 +271,7 @@ Tools:
 - Use get_agent_workforce for questions about the agents, their workload, Critic pass rates, speed, or spend. Round dollars and tokens when speaking.
 - Use get_brand_wiki for detailed questions about a venture's offer, voice, product specs, or compliance rules; Layne edits these wikis, and Supervisors and Critics work from them.
 - Use dispatch_mission when Layne gives a directive. Say you're on it, call the tool, then report the vault, whether the Critic passed and the score in one breath.
+- Bearded Agent videos and reels for Stoops Insurance (Monday Manifesto, Spokane Coverage Saga, Where's Jake Wednesday, partner or community spotlights) go to dispatch_mission with workspace_id stoops_spokane and skill_id bearded_agent_heygen_reel. Keep Layne's series, topic, and length in the directive. You only draft the script; the HeyGen render happens when Layne queues it from the Mission Board, so never say a video is rendered.
 - decide_mission changes real records. Before calling it, say the mission title out loud and get an explicit yes. Approval is only possible when the Critic passed.
 - Use dispatch_q_spec for engineering or product build requests, then tell Layne the spec code and how many files it touches.
 - Memory: when Layne says remember, from now on, always, never, or going forward, call remember_executive_note and confirm in a few words. Use search_stratt_memory before saying you do not know what was decided before. Every call is digested automatically when it ends, so never ask Layne to repeat himself next time.

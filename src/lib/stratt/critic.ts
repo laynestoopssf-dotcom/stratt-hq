@@ -7,6 +7,7 @@ import { SKILL_HEARTBEATS } from "@/lib/agents";
 import { recordAgentRun } from "./ledger";
 import { getSkill, type Skill } from "@/lib/skills/loader";
 import { loadBrandWikiContext } from "@/lib/wikis/server";
+import { REEL_SKILL_ID, reelPreflight } from "@/lib/heygen/reel";
 import type { Database, Json, Tables } from "@/types/database";
 import type { CriticResult } from "./types";
 
@@ -95,7 +96,18 @@ function deterministicChecks(
     for (const field of skill.output_fields) {
       const value = payload[field.name];
       const tooLong = (text: unknown) => field.max_chars !== undefined && typeof text === "string" && text.length > field.max_chars;
-      if (field.type === "string") {
+      const absent = value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0);
+      if (field.optional && absent) continue;
+      if (field.type === "integer") {
+        if (typeof value !== "number" || !Number.isInteger(value)) {
+          violations.push(`Incomplete: "${field.name}" must be a whole number`);
+        } else if ((field.minimum !== undefined && value < field.minimum) || (field.maximum !== undefined && value > field.maximum)) {
+          violations.push(`Limit: "${field.name}" must be between ${field.minimum ?? "-inf"} and ${field.maximum ?? "inf"} (got ${value})`);
+        }
+      } else if (field.type === "string") {
+        if (field.enum && typeof value === "string" && !field.enum.includes(value)) {
+          violations.push(`Invalid: "${field.name}" must be one of ${field.enum.join(", ")}`);
+        }
         if (typeof value !== "string" || !value.trim()) violations.push(`Incomplete: "${field.name}" is missing or empty`);
         else if (tooLong(value)) violations.push(`Limit: "${field.name}" exceeds ${field.max_chars} characters (${value.length})`);
         if (typeof value === "string") {
@@ -123,6 +135,7 @@ function deterministicChecks(
         });
       }
     }
+    if (skill.skill_id === REEL_SKILL_ID) violations.push(...reelPreflight(payload));
   }
 
   return violations;

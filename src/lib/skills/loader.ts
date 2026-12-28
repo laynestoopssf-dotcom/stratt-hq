@@ -5,17 +5,29 @@ import { parse } from "yaml";
 import { z } from "zod";
 import { Constants } from "@/types/database";
 
-const outputFieldSchema = z.object({
-  name: z.string().regex(/^[a-z0-9_]+$/),
-  type: z.enum(["string", "string[]"]),
-  description: z.string().min(1),
-  min_items: z.number().int().positive().optional(),
-  max_items: z.number().int().positive().optional(),
-  /** Per-string limit (each item for string[]), enforced by the Critic's pre-flight. */
-  max_chars: z.number().int().positive().optional(),
-  /** Literal phrases (case-insensitive) the field must contain, enforced by the Critic's pre-flight. */
-  must_include: z.array(z.string().min(1)).optional(),
-});
+const outputFieldSchema = z
+  .object({
+    name: z.string().regex(/^[a-z0-9_]+$/),
+    type: z.enum(["string", "string[]", "integer"]),
+    description: z.string().min(1),
+    min_items: z.number().int().positive().optional(),
+    max_items: z.number().int().positive().optional(),
+    /** Per-string limit (each item for string[]), enforced by the Critic's pre-flight. */
+    max_chars: z.number().int().positive().optional(),
+    /** Literal phrases (case-insensitive) the field must contain, enforced by the Critic's pre-flight. */
+    must_include: z.array(z.string().min(1)).optional(),
+    /** Allowed values for a string field. */
+    enum: z.array(z.string().min(1)).min(2).optional(),
+    /** Inclusive bounds for an integer field. */
+    minimum: z.number().int().optional(),
+    maximum: z.number().int().optional(),
+    /** May be omitted or empty; still validated when present. */
+    optional: z.boolean().default(false),
+  })
+  .refine((field) => !field.enum || field.type === "string", { message: "enum is only valid on string fields" })
+  .refine((field) => (field.minimum === undefined && field.maximum === undefined) || field.type === "integer", {
+    message: "minimum/maximum are only valid on integer fields",
+  });
 
 const frontmatterSchema = z.object({
   skill_id: z.string().regex(/^[a-z0-9_]+$/),
