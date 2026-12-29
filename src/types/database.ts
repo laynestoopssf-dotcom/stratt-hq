@@ -260,6 +260,40 @@ export type Database = {
           },
         ]
       }
+      doc_sync_logs: {
+        Row: {
+          content_hash: string
+          created_at: string
+          doc_url: string | null
+          error_message: string | null
+          id: string
+          status: string
+          summary_counts: NonNullable<Json>
+          trigger_source: string
+        }
+        ComputedFields: never
+        Insert: {
+          content_hash: string
+          created_at?: string
+          doc_url?: string | null
+          error_message?: string | null
+          id?: string
+          status: string
+          summary_counts?: NonNullable<Json>
+          trigger_source: string
+        }
+        Update: {
+          content_hash?: string
+          created_at?: string
+          doc_url?: string | null
+          error_message?: string | null
+          id?: string
+          status?: string
+          summary_counts?: NonNullable<Json>
+          trigger_source?: string
+        }
+        Relationships: []
+      }
       kdp_book_plates: {
         Row: {
           caption: string | null

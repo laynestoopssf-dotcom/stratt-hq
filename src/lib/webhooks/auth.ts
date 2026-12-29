@@ -12,7 +12,7 @@ function secretsMatch(provided: string, expected: string) {
   return timingSafeEqual(digest(provided), digest(expected));
 }
 
-function checkSecret(provided: string, envName: "STRATT_WEBHOOK_SECRET" | "Q_RELAY_SECRET"): CallerCheck {
+function checkSecret(provided: string, envName: "STRATT_WEBHOOK_SECRET" | "Q_RELAY_SECRET" | "CRON_SECRET"): CallerCheck {
   const expected = process.env[envName];
   if (!expected) {
     return { ok: false, response: apiError(503, "secret_not_configured", `${envName} is not set on the server.`) };
@@ -44,4 +44,11 @@ export async function authorizeQRelay(request: Request): Promise<CallerCheck> {
   const match = /^Bearer\s+(.+)$/i.exec(header.trim());
   if (!match) return { ok: false, response: apiError(401, "invalid_secret", "Expected Authorization: Bearer <token>.") };
   return checkSecret(match[1], "Q_RELAY_SECRET");
+}
+
+/** /api/cron/*: Vercel Cron sends `Authorization: Bearer <CRON_SECRET>`. No session fallback. */
+export function authorizeCron(request: Request): CallerCheck {
+  const match = /^Bearer\s+(.+)$/i.exec(request.headers.get("authorization")?.trim() ?? "");
+  if (!match) return { ok: false, response: apiError(401, "invalid_secret", "Expected Authorization: Bearer <CRON_SECRET>.") };
+  return checkSecret(match[1], "CRON_SECRET");
 }

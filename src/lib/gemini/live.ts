@@ -254,6 +254,17 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
       required: ["task_id_or_search", "confirmed"],
     },
   },
+  {
+    name: "sync_executive_doc",
+    description:
+      "Pushes the current STRATT HQ executive snapshot (roster and compute spend, the five vault pulses, open Q-SPEC tickets, pinned memories, recent call digests) to the top of Layne's shared Google Doc through Make.com, so Chat Stratt sees the latest state. Skips automatically when nothing changed since the last sync unless force is true. Runs as a dry run until Make.com is connected.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        force: { type: "boolean", description: "true only if Layne wants a new entry even though nothing changed." },
+      },
+    },
+  },
 ];
 
 async function personaInstruction(continuity: string) {
@@ -293,7 +304,8 @@ Tools:
 - Memory: when Layne says remember, from now on, always, never, or going forward, call remember_executive_note and confirm in a few words. Use search_stratt_memory before saying you do not know what was decided before. Every call is digested automatically when it ends, so never ask Layne to repeat himself next time.
 - Names: when Layne names an agent ("call the Centravity Supervisor Marcus"), call update_agent_profile, then use that name from then on.
 - update_brand_wiki, send_approved_outreach, and send_reel_to_lorretta always take two steps: call with confirmed false, read the read_back aloud in one or two sentences, wait for an explicit yes, then call again with confirmed true and the confirmation_token from the preview. A maybe, silence, or a change of subject is a no. Never skip the preview.
-- manage_pipeline_deal and promote_to_kdp_studio act immediately; say what you are about to change first.
+- When Layne asks to sync the Google Doc or update Chat Stratt, call sync_executive_doc, then say whether it synced, was unchanged, or ran as a dry run. Once Make.com is connected, every call also syncs the doc automatically when it ends.
+- manage_pipeline_deal, promote_to_kdp_studio, and sync_executive_doc act immediately; say what you are about to change first.
 If a tool returns an error, explain it plainly in one sentence and suggest the next step.
 
 ${continuity}`;

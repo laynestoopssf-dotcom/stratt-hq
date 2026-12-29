@@ -23,6 +23,7 @@ export const LIVE_TOOL_NAMES = [
   "send_approved_outreach",
   "promote_to_kdp_studio",
   "send_reel_to_lorretta",
+  "sync_executive_doc",
 ] as const;
 export type LiveToolName = (typeof LIVE_TOOL_NAMES)[number];
 
@@ -36,6 +37,7 @@ export const SERVER_TOOL_NAMES = [
   "send_approved_outreach",
   "promote_to_kdp_studio",
   "send_reel_to_lorretta",
+  "sync_executive_doc",
 ] as const satisfies readonly LiveToolName[];
 export type ServerToolName = (typeof SERVER_TOOL_NAMES)[number];
 
@@ -149,6 +151,9 @@ export const liveToolArgs = {
     prefer_clean_video: optional(bool),
     confirmed: bool,
     confirmation_token: optional(z.string().max(200)),
+  }),
+  sync_executive_doc: z.object({
+    force: optional(bool),
   }),
 } satisfies Record<LiveToolName, z.ZodType>;
 

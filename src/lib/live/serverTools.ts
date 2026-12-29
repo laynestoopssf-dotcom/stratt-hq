@@ -10,6 +10,7 @@ import { REEL_SKILL_ID, REEL_WORKSPACE, parseReelDraft } from "@/lib/heygen/reel
 import { KDP_SKILL, createKdpProject } from "@/lib/kdp/promote";
 import { hasHardPii, stoopsAirGapFindings, touchedGuardrailLines, weakensGuardrails } from "@/lib/memory/guards";
 import { searchMemory, upsertMemory } from "@/lib/memory/server";
+import { runDocSync } from "@/lib/stratt/doc-sync";
 import type { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { asObject, trackStages } from "@/lib/webhooks/effects";
 import { WORKSPACES, humanize, type WorkspaceSlug } from "@/lib/workspaces";
@@ -562,6 +563,36 @@ async function sendReelToLorretta({ admin }: Ctx, args: Args<"send_reel_to_lorre
 }
 
 // -----------------------------------------------------------------------------
+// Executive Google Doc sync
+// -----------------------------------------------------------------------------
+
+async function syncExecutiveDoc({ admin }: Ctx, args: Args<"sync_executive_doc">): Promise<VoiceToolResponse> {
+  const result = await runDocSync(admin, { trigger: "voice_call", force: args.force ?? false });
+  const summary =
+    result.status === "sent"
+      ? "Google Doc synced"
+      : result.status === "skipped_unchanged"
+        ? "doc unchanged, skipped"
+        : "doc sync dry run";
+  return {
+    summary,
+    output: {
+      status: result.status,
+      skipped: result.skipped,
+      reason: result.reason,
+      doc_url: result.doc_url,
+      counts: result.summary_counts,
+      note:
+        result.status === "skipped_unchanged"
+          ? "Nothing changed since the last sync. Call again with force true only if Layne wants a fresh entry anyway."
+          : result.status === "dry_run"
+            ? "Make.com is not connected yet, so nothing left STRATT. The entry was built and logged."
+            : "A new entry is at the top of the Google Doc.",
+    },
+  };
+}
+
+// -----------------------------------------------------------------------------
 
 const HANDLERS: { [T in ServerToolName]: (ctx: Ctx, args: Args<T>) => Promise<VoiceToolResponse> } = {
   remember_executive_note: rememberExecutiveNote,
@@ -572,6 +603,7 @@ const HANDLERS: { [T in ServerToolName]: (ctx: Ctx, args: Args<T>) => Promise<Vo
   send_approved_outreach: sendApprovedOutreach,
   promote_to_kdp_studio: promoteToKdpStudio,
   send_reel_to_lorretta: sendReelToLorretta,
+  sync_executive_doc: syncExecutiveDoc,
 };
 
 /** Validates model-supplied args server-side and runs the tool. Throws StrattError for API-shaped failures. */

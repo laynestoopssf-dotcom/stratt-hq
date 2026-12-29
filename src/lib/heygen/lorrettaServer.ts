@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { StrattError } from "@/lib/api/errors";
+import { outboundWebhook, readJsonObject } from "@/lib/webhooks/outbound";
 import type { Database, Json, Tables } from "@/types/database";
 import {
   driveLink,
@@ -20,21 +21,8 @@ const SENDABLE_STATUSES = new Set(["awaiting_layne", "approved"]);
 const MAKE_TIMEOUT_MS = 60_000;
 /** A "sending" mark older than this is treated as abandoned (the request died mid-flight). */
 const IN_FLIGHT_MS = 2 * 60_000;
-const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-function makeEnv() {
-  const raw = process.env.MAKE_LORRETTA_WEBHOOK_URL?.trim();
-  const secret = process.env.STRATT_WEBHOOK_SECRET?.trim() || null;
-  if (!raw) return { url: null, invalid: false, secret };
-  try {
-    const url = new URL(raw);
-    // Plain http is allowed only for a local mock scenario.
-    const ok = url.protocol === "https:" || (url.protocol === "http:" && LOCAL_HOSTS.has(url.hostname));
-    return ok ? { url, invalid: false, secret } : { url: null, invalid: true, secret };
-  } catch {
-    return { url: null, invalid: true, secret };
-  }
-}
+const makeEnv = () => outboundWebhook("MAKE_LORRETTA_WEBHOOK_URL");
 
 export function lorrettaConfig(): LorrettaConfig {
   const env = makeEnv();
@@ -144,17 +132,6 @@ function acceptLinks(raw: Record<string, unknown>) {
 const linkPatch = (links: LorrettaLinks) =>
   Object.fromEntries(Object.entries(links).filter(([, value]) => value !== null)) as Record<string, string>;
 
-async function readMakeResponse(response: Response): Promise<Record<string, unknown>> {
-  const text = (await response.text().catch(() => "")).slice(0, 20_000).trim();
-  if (!text.startsWith("{")) return {};
-  try {
-    const parsed: unknown = JSON.parse(text);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-}
-
 export type SendLorrettaInput = { taskId: string; preferClean?: boolean; dryRun?: boolean; resend?: boolean };
 
 /** Option A: hands a rendered, Critic-passed reel to Lorretta through Make.com, or records a dry run. */
@@ -217,7 +194,7 @@ export async function sendLorrettaHandoff(admin: Admin, input: SendLorrettaInput
   }
   if (!response.ok) throw await fail("make_failed", `Make.com rejected the handoff (HTTP ${response.status}).`, 502);
 
-  const { links, ignored } = acceptLinks(await readMakeResponse(response));
+  const { links, ignored } = acceptLinks(await readJsonObject(response));
   const sentAt = new Date().toISOString();
   // Links Make.com did not return are cleared, so a resend never shows the previous send's Drive file or card.
   const row = await mergeMetadata(

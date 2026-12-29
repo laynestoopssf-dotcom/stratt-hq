@@ -937,3 +937,165 @@ The Boardroom persona routes Stoops avatar-reel requests to `bearded_agent_heyge
   - Desktop: the captioned, clean, and `.srt` links with captioned placeholders, the ready state, a clean-cut send through the mock (toast, Sent badge, Drive Master and Trello Card links, packet JSON), and the clipboard handoff defaulting to the captioned link plus the `.srt`.
   - At 390px: no horizontal overflow.
 - **Cleanup:** the Lorretta keys and caption placeholders were removed, the mission was restored to `awaiting_layne` (Critic passed, original `heygen_*` keys intact), and the scratch reel and its ticket were deleted. `Q-SPEC-SS-003` stays merged. `npm run lint` and `npm run build` pass.
+
+## 19. Phase 3C: Daily & Post-Call Google Docs Sync Bridge (HQ Stratt <-> Chat Stratt)
+
+STRATT HQ keeps one shared Google Doc current so Chat Stratt (a separate chat assistant reading the doc) works from the same state as the Boardroom. Each sync inserts a plain-text executive briefing at the top of the doc (index 1), so the newest entry is always on page 1. Four triggers share one helper, `runDocSync()` in `src/lib/stratt/doc-sync.ts`:
+
+| Trigger | Where | `force` | Notes |
+| --- | --- | --- | --- |
+| `manual_ui` | Memory drawer "Sync Google Doc" | false (then "Force new entry") | Owner-gated `POST /api/stratt/doc-sync` |
+| `voice_call` | Voice tool `sync_executive_doc` | from args, default false | Acts immediately (no two-step) |
+| `post_call` | `POST /api/stratt/call-summary` | true | Only when `MAKE_DOC_SYNC_WEBHOOK_URL` is set; runs in `after()` |
+| `daily_cron` | `GET /api/cron/doc-sync` (Vercel Cron) | false | 13:00 UTC daily (~5-6 AM Pacific) |
+
+### Migration 012 (`012_executive_doc_sync.sql`)
+The user brief called this migration `010`, but 010 and 011 already exist (HeyGen render tickets, Lorretta handoff), so it ships as `012`.
+- **`public.doc_sync_logs`:** `id`, `trigger_source` (`daily_cron | post_call | manual_ui | voice_call`), `status` (`sent | dry_run | skipped_unchanged | failed`), `content_hash` (checked as 64 hex chars), `doc_url`, `summary_counts` (jsonb object), `error_message` (500 chars max), `created_at`.
+- **Database checks:** `doc_url` must be null or start with `https://docs.google.com/`, so a bad link cannot be stored even by a service-role bug.
+- **Indexes:** `created_at desc`, plus a partial index on sent rows for the dedupe lookup.
+- **Access:** RLS uses `is_stratt_owner()` (policy `doc_sync_logs_owner_all`). Grants match 003/009: `select, insert, update, delete` to `authenticated` and `service_role`, all revoked from `anon`, and `truncate, references, trigger` revoked from every API role.
+- **No briefing text in the ledger:** rows hold only the hash, counts, and doc link. Like `voice_call_logs`, the ledger is cross-vault and carries no vault records or Stoops Insurance data.
+
+### Executive snapshot (`buildExecutiveSnapshot`)
+Ten parallel service-role reads, compiled into `sync_entry_text`:
+```
+=== STRATT HQ EXECUTIVE SYNC · 2026-12-28 16:16 America/Los_Angeles (Trigger: manual_ui) ===
+
+1. EXECUTIVE ROSTER & COMPUTE LEDGER
+- Default · Centravity Supervisor [supervised]          (custom name, or "Default")
+  ... all 10 agent_cards, Supervisor then Critic per vault ...
+- AI compute MTD (Dec 2026): $0.24 across 82 runs · 202.3K tokens
+  By vault: Centravity $0.06 · Stoops Insurance $0.03 · ...
+
+2. 5-VAULT OPERATIONAL PULSE
+Centravity
+- Pipeline (6 deals): Enriched 1 · Sequence Active 1 · Demo Booked 2 · Demo No-Show 0 · Beta ($75) 1 · Full MRR 1
+- Active $75/mo beta pipeline: 1 seat · $50/mo
+- Outreach: 0 sent · 0 queued
+- Awaiting Layne: none
+Stoops Insurance [AIR-GAP ENFORCED]
+- Missions (10): Awaiting Layne 2 · Approved 4 · Drafting 1 · Failed 3
+- Bearded Agent reels: 3 drafted · 2 rendered · 1 captioned · 2 sent to Lorretta
+- Latest reels: "Monday Manifesto: Spokane Winter Home Check" [Approved · rendered, captioned · sent to Lorretta] ...
+- Partner + community pipeline (counts only): Partner Intake 2 · ...
+- Awaiting Layne (2): "South Hill block party sponsor shout-out"; …
+Little Blueberry / NEON SAFARI / Bearded Apparel (pre-launch) / Open Engineering Queue
+  ... active KDP books, awaiting + 3 most recent missions, queued and in-progress Q-SPEC tickets ...
+
+3. ACTIVE STANDING MEMORIES (n)
+- [global] (directive): ...                              (up to 25 active pinned, newest first)
+
+4. RECENT BOARDROOM CALL DIGESTS (n)
+- 2026-12-28 14:13 PT · 10 min · Centravity, Stoops Insurance
+    • summary bullet
+    Decisions: ...
+    Follow-ups: ...
+
+[Stoops air-gap validator withheld 3 lines.]
+
+========================================================================
+```
+- **Sources:** `agent_cards` (active), `agent_runs` since midnight Pacific on the 1st (DST-aware), `pipeline_deals`, Centravity `outreach_emails` (live sends counted apart from `dry_run_` sends; queued = `draft` + `ready_to_send`), `task_queue`, Stoops reel drafts, `kdp_book_projects` not yet uploaded, open `dev_handoffs`, pinned `stratt_memories`, and the 5 latest `voice_call_logs`.
+- **Never synced:** `transcript_excerpt`, tool-action summaries, reel scripts, partner or deal names, and HeyGen or Drive links.
+- **Stoops air-gap:**
+  - The Stoops section has only aggregate counts and public titles: the reel title is `<series>: <on-screen hook>`, else the mission title.
+  - Every Stoops title, Stoops ticket brief, Stoops-scoped memory, and every call digest line goes through `scrubPii()` (SSN, card, DOB, policy, claim, or quote ids, VIN or license), then `stoopsAirGapFindings()`. A line that still trips the validator, such as quote amounts or premiums, is withheld and counted, never echoed.
+  - Titles are checked one by one, so a withheld title never hides the others.
+  - A final pass checks the assembled Stoops section and collapses it to counts only if anything slips through.
+- **Hash:** `content_hash` is SHA-256 over the body (sections 1-4 plus the withheld note), not the header. The timestamp and trigger never defeat dedupe, and identical data always hashes the same; queries sort with an `id` tie-breaker.
+
+### `POST /api/stratt/doc-sync` (owner-gated) and `GET` state
+- **Body:** zod `{ force?, dry_run?, trigger_source?: 'manual_ui' | 'voice_call' }`. `maxDuration = 60`.
+- **Flow:**
+  1. Unless `force` is set, a hash equal to the latest `sent` row logs `skipped_unchanged` and returns `{ skipped: true, reason: 'unchanged', content_hash }` without calling Make.com.
+  2. With no `MAKE_DOC_SYNC_WEBHOOK_URL` (or with `dry_run: true`), it logs `dry_run` and returns the full `sync_entry_text` preview, with reason `webhook_not_configured` or `requested`.
+  3. Otherwise it POSTs the packet below with `x-stratt-webhook-secret: STRATT_WEBHOOK_SECRET` and a 25 s timeout.
+     - A returned `doc_url` is kept only if it is an https `docs.google.com` URL with no credentials; anything else sets `ignored_doc_url: true`.
+     - On success it logs `sent`.
+- **Failures** are logged as `failed` with a sanitized message:
+
+| Condition | Response |
+| --- | --- |
+| No secret | 503 `secret_not_configured` |
+| Make.com returns non-2xx | 502 `make_failed` |
+| Timeout | 504 `make_timeout` |
+| Network error | 502 `make_unreachable` |
+
+- **`GET` state:** returns `{ make_configured, webhook_host, webhook_invalid, secret_configured, doc_url, last_sent_at, last }`. `doc_url` is the latest stored link, falling back to `STRATT_SYNC_DOC_URL` (also validated). It never returns the webhook URL or secret.
+- **Shared helper:** the Make.com env check and JSON reply parsing now live in `src/lib/webhooks/outbound.ts`, used by both this sync and the Lorretta handoff. Plain `http` is accepted only for localhost mocks.
+
+### Post-call auto-sync
+After `voice_call_logs` and the extracted memories are saved, `call-summary` schedules `after(() => runDocSync({ trigger: 'post_call', force: true }))`, but only when the webhook is configured. It runs after the response is sent, on the route's 60 s budget. Errors are caught and logged, so a Make.com outage never fails the digest.
+
+### Daily cron (`vercel.json` + `GET /api/cron/doc-sync`)
+- **Schedule:** `{ "crons": [{ "path": "/api/cron/doc-sync", "schedule": "0 13 * * *" }] }`, once per day, which Vercel Hobby allows (Hobby may fire anywhere within the 13:00 UTC hour).
+- **Auth:** `authorizeCron()` in `src/lib/webhooks/auth.ts` requires `Authorization: Bearer <CRON_SECRET>`, compared in constant time.
+  - A missing or wrong header gets 401 `invalid_secret`, and owner cookies are not accepted.
+  - If `CRON_SECRET` is unset on the server, it returns 503 `secret_not_configured`.
+- **Response:** runs `force: false`, so quiet days log `skipped_unchanged`, and returns `{ ok, status, skipped, reason, content_hash, doc_url, summary_counts }`.
+- **Env:** `MAKE_DOC_SYNC_WEBHOOK_URL`, `CRON_SECRET`, and optional `STRATT_SYNC_DOC_URL`, documented in `.env.local.example`. Vercel sends `CRON_SECRET` automatically once it is set in project env.
+
+### Outbound packet (STRATT -> Make.com)
+```json
+{
+  "packet_version": 1,
+  "sync_id": "6f0c…-uuid (same id as the doc_sync_logs row)",
+  "generated_at": "2026-12-29T00:16:02.114Z",
+  "trigger_source": "manual_ui",
+  "content_hash": "c4164cf0c95f…64 hex",
+  "sync_entry_text": "=== STRATT HQ EXECUTIVE SYNC · … ===\n\n1. EXECUTIVE ROSTER …\n\n====…====\n\n",
+  "summary_counts": {
+    "agents": 10, "mtd_compute_usd": 0.2417, "mtd_runs": 82,
+    "centravity": { "deals": 6, "beta_seats": 1, "beta_mrr_cents": 5000, "outreach_sent": 0, "outreach_queued": 0, "awaiting": 0 },
+    "stoops_spokane": { "missions": 10, "awaiting": 2, "reels": 3, "reels_rendered": 2, "reels_sent_to_lorretta": 2 },
+    "little_blueberry": { "active_books": 1, "awaiting": 0 },
+    "neon_safari": { "awaiting": 0 }, "bearded_apparel": { "awaiting": 0 },
+    "open_q_specs": 6, "memories": 1, "calls": 1, "air_gap_withheld": 3
+  }
+}
+```
+
+### Make.com scenario contract (3 modules)
+1. **Webhooks > Custom webhook.** Enable "Get request headers" and set the data structure from the packet above. Add a filter right after it: `x-stratt-webhook-secret` equals the stored `STRATT_WEBHOOK_SECRET`, otherwise stop. Point `MAKE_DOC_SYNC_WEBHOOK_URL` at this hook.
+2. **Google Docs > Insert a Paragraph to a Document.** Document: the shared Chat Stratt doc (by ID). Insert location: **Index**, value `1`. Text: `{{1.sync_entry_text}}`. The text already ends with the `====` separator and blank lines, so each new entry sits above the previous one on page 1. Optional: add a filter on `trigger_source` to skip `daily_cron` on weekends.
+3. **Webhooks > Webhook response.** Status `200`, header `Content-Type: application/json`, body:
+   ```json
+   { "doc_url": "https://docs.google.com/document/d/<doc-id>/edit" }
+   ```
+   STRATT waits up to 25 s; an inserted paragraph usually takes 2-5 s. The `doc_url` is optional, but returning it powers "Open Sync Doc". Without module 3, Make.com answers "Accepted", the sync still counts as `sent`, and the link falls back to `STRATT_SYNC_DOC_URL`.
+
+### Memory drawer + voice tool 15
+- **Sync bar** at the top of the Executive Memory drawer:
+  - A "Chat Stratt Google Doc" label, a **Last synced** relative badge (from the latest `sent` row; re-renders every minute), and a "make.com live" or "dry run mode" badge.
+  - A "Last attempt" line showing the status, trigger, age, and any failure message.
+  - **Sync Google Doc**, labeled **Sync Google Doc (Dry Run)** until the webhook is set. After an unchanged skip, a **Force new entry** button appears.
+  - **Open Sync Doc** whenever a doc link is known, and a collapsible entry preview with "Copy entry".
+  - Buttons are 44px tall and stack full-width on phones.
+- **`sync_executive_doc({ force? })`** is in `LIVE_TOOL_NAMES`, `SERVER_TOOL_NAMES`, the Live token's locked tool declarations, and `/api/stratt/voice-tools`. It returns `status`, `doc_url`, counts, and a spoken note (synced, unchanged, or dry run). The persona maps "sync the Google Doc" and "update Chat Stratt" to it.
+
+### Verified (`next start` on :3107; mock Make.com on 127.0.0.1:3199; `CRON_SECRET` set in process env)
+- **Migration:** 012 applied and `database.ts` regenerated (only the new table added).
+- **Air-gap test data:** seeded rows marked `ZZ3C`:
+  - a Stoops mission whose title has a policy number, plus a safe Stoops mission
+  - a call digest with an SSN, a "$120/mo" premium quote, a VIN, and a raw transcript
+  - a Stoops memory with a quoted premium, plus a global memory
+- **No webhook:**
+  - `GET` unauthenticated returned 401; the owner got `make_configured: false`. A bad body returned 400.
+  - `POST {}` returned `dry_run` / `webhook_not_configured` in about 0.7 s, with all four sections, the `[AIR-GAP ENFORCED]` header, and the engineering queue.
+  - No leaks: the policy number, SSN, VIN, $120, $140, "carrier", and the raw transcript were all absent. The SSN and VIN showed as `[redacted]` / `[id redacted]`; the premium bullet, the Stoops quote memory, and the policy-number title were withheld (3 lines). The safe Stoops title, the global memory, and the Centravity bullet and decision stayed.
+  - `dry_run: true` reported `requested` with the same hash and a different header trigger.
+  - Cron: no header, a wrong secret, and an owner cookie all returned 401; the valid Bearer secret returned 200 `dry_run`. The voice tool returned "doc sync dry run".
+- **Mock Make.com:**
+  - The first sync returned `sent`. The secret header matched, the packet had exactly the 7 contract keys, the `sync_id` matched the ledger row, there were no leaks, and the `doc_url` was stored.
+  - A repeat sync, the cron, and the voice tool without force all returned `skipped_unchanged` with no new mock hit.
+  - `force` with an off-domain `doc_url` returned `sent` with `ignored_doc_url: true` and the link fell back to the stored doc. A voice `force: "true"` with an `http://docs.google.com` link also ignored it.
+  - A Make.com 500 returned 502, with a `failed` row and its message shown in the state's `last`.
+- **Post-call:**
+  - A real `call-summary` (Gemini digest) returned 200 in 1.9 s, and the `after()` hook pushed a `post_call` packet with the secret.
+  - With the mock stopped, `call-summary` still returned 200 `saved: true`, and the ledger logged `post_call` / `failed` ("could not be reached").
+- **UI** (headless Chrome, temp profile):
+  - The drawer showed "Last synced 43 seconds ago", "make.com live", the failed post-call attempt line, and Open Sync Doc.
+  - Sync Google Doc produced a toast, "Last synced now", the entry preview, and exactly one mock hit. Clicking again showed the "Nothing changed" toast and the Force new entry button, with no hit.
+  - At 390px: no horizontal overflow.
+- **Cleanup:** the 19 ledger rows, the ZZ3C missions, the 3 test call digests, the 2 test memories, and the 2 test digest runs were deleted. Production missions and runs were untouched. `npm run lint` and `npm run build` pass.

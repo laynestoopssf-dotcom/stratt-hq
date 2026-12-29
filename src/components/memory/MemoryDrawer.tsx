@@ -1,12 +1,31 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Archive, ArchiveRestore, Check, ChevronDown, Loader2, Pencil, Pin, PinOff, Plus, Search, Wrench, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  Archive,
+  ArchiveRestore,
+  Check,
+  ChevronDown,
+  ExternalLink,
+  FileText,
+  Loader2,
+  Pencil,
+  Pin,
+  PinOff,
+  Plus,
+  RefreshCw,
+  Search,
+  Wrench,
+  X,
+} from "lucide-react";
 import { Drawer } from "@/components/ui/Drawer";
 import { Badge } from "@/components/ui/Badge";
+import { CopyButton } from "@/components/ui/CopyButton";
 import { useToast } from "@/components/ui/Toast";
 import { useRealtimeTable } from "@/hooks/useRealtimeTable";
+import { timeAgo } from "@/lib/format";
 import { callStratt, strattErrorTitle } from "@/lib/stratt/api";
+import type { DocSyncResult, DocSyncState, DocSyncStatus } from "@/lib/stratt/doc-sync-shared";
 import {
   MEMORY_CATEGORIES,
   type MemoryCategory,
@@ -512,6 +531,133 @@ function StandingMemory() {
 }
 
 // -----------------------------------------------------------------------------
+// Chat Stratt Google Doc sync
+// -----------------------------------------------------------------------------
+
+const SYNC_STATUS_LABELS: Record<DocSyncStatus, string> = {
+  sent: "sent",
+  dry_run: "dry run",
+  skipped_unchanged: "unchanged, skipped",
+  failed: "failed",
+};
+
+function DocSyncBar() {
+  const toast = useToast();
+  const [state, setState] = useState<DocSyncState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [skipped, setSkipped] = useState(false);
+  const [, setTick] = useState(0);
+
+  const load = useCallback(async () => {
+    const result = await callStratt<DocSyncState>("/api/stratt/doc-sync");
+    if (result.ok) setState(result.data);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void callStratt<DocSyncState>("/api/stratt/doc-sync").then((result) => {
+      if (!cancelled && result.ok) setState(result.data);
+    });
+    const timer = window.setInterval(() => setTick((value) => value + 1), 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  async function sync(force: boolean) {
+    setBusy(true);
+    const result = await callStratt<DocSyncResult>("/api/stratt/doc-sync", { force });
+    setBusy(false);
+    void load();
+    if (!result.ok) {
+      toast({ kind: "error", title: strattErrorTitle(result.code, "Doc sync failed"), body: result.message });
+      return;
+    }
+    const data = result.data;
+    setSkipped(data.skipped);
+    if (data.sync_entry_text) setPreview(data.sync_entry_text);
+    if (data.status === "sent") {
+      toast({
+        kind: "success",
+        title: "Google Doc synced",
+        body: data.ignored_doc_url ? "New entry is at the top. Make.com returned a non-Google-Docs link, so it was ignored." : "New entry is at the top of the doc.",
+      });
+    } else if (data.status === "skipped_unchanged") {
+      toast({ kind: "info", title: "Nothing changed", body: "Same as the last sync, so Make.com was not called. Force a new entry if you want one anyway." });
+    } else {
+      toast({ kind: "info", title: "Dry run logged", body: data.reason === "requested" ? "Preview below; nothing left STRATT." : "Make.com is not connected yet. Preview below." });
+    }
+  }
+
+  const live = Boolean(state?.make_configured);
+  const last = state?.last ?? null;
+  return (
+    <section className="mb-4 rounded-lg border border-signal-indigo/30 bg-signal-indigo/5 p-3">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <FileText className="h-4 w-4 text-signal-indigo" />
+        <span className="text-xs font-medium text-ink">Chat Stratt Google Doc</span>
+        <Badge color={state?.last_sent_at ? "#10b981" : "#8b98b0"}>
+          {state?.last_sent_at ? `Last synced ${timeAgo(state.last_sent_at)}` : "Never synced"}
+        </Badge>
+        {state && <Badge color={live ? "#10b981" : "#f59e0b"}>{live ? "make.com live" : state.webhook_invalid ? "webhook url invalid" : "dry run mode"}</Badge>}
+      </div>
+      {last && (
+        <p className="mt-1 font-mono text-[10px] text-ink-faint">
+          Last attempt: {SYNC_STATUS_LABELS[last.status]} · {last.trigger_source.replace("_", " ")} · {timeAgo(last.created_at)}
+          {last.status === "failed" && last.error_message ? ` · ${last.error_message}` : ""}
+        </p>
+      )}
+      <div className="mt-2.5 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+        <button
+          type="button"
+          disabled={busy || !state}
+          onClick={() => void sync(false)}
+          className="flex min-h-11 items-center justify-center gap-1.5 rounded-md bg-signal-indigo px-3 text-xs font-semibold text-white transition disabled:opacity-50 md:min-h-0 md:py-1.5"
+        >
+          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+          {live ? "Sync Google Doc" : "Sync Google Doc (Dry Run)"}
+        </button>
+        {skipped && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void sync(true)}
+            className="flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-signal-indigo/40 px-3 text-xs text-signal-indigo transition hover:bg-signal-indigo/10 disabled:opacity-50 md:min-h-0 md:py-1.5"
+          >
+            Force new entry
+          </button>
+        )}
+        {state?.doc_url && (
+          <a
+            href={state.doc_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-line px-3 text-xs text-ink-dim transition hover:border-signal-indigo/40 hover:text-ink md:min-h-0 md:py-1.5"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            Open Sync Doc
+          </a>
+        )}
+      </div>
+      {preview && (
+        <details className="group mt-2.5 rounded-md border border-line bg-obsidian/40 p-2">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1 text-[11px] text-ink-dim md:min-h-0">
+            <ChevronDown className="h-3 w-3 transition group-open:rotate-180" />
+            Entry preview (what Make.com inserts at the top of the doc)
+          </summary>
+          <div className="mt-2 flex justify-end">
+            <CopyButton value={preview} label="Copy entry" />
+          </div>
+          <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap font-mono text-[10px] leading-relaxed text-ink-dim">{preview}</pre>
+        </details>
+      )}
+    </section>
+  );
+}
+
+// -----------------------------------------------------------------------------
 
 export function MemoryDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [tab, setTab] = useState<"calls" | "memory">("calls");
@@ -525,6 +671,7 @@ export function MemoryDrawer({ open, onClose }: { open: boolean; onClose: () => 
       title="Executive Memory"
       subtitle="Boardroom Call digests and standing memory, preloaded into every call"
     >
+      {open && <DocSyncBar />}
       <div role="tablist" aria-label="Memory views" className="mb-4 grid grid-cols-2 gap-1 rounded-lg border border-line bg-obsidian/50 p-1">
         {(
           [

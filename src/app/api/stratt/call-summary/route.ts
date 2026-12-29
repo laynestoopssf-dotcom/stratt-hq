@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { z } from "zod";
 import { requireOwner } from "@/lib/auth/requireOwner";
 import { StrattError, apiError, errorResponse } from "@/lib/api/errors";
@@ -13,6 +13,7 @@ import {
   type CallSummaryRequest,
   type CallSummaryResponse,
 } from "@/lib/memory/shared";
+import { docSyncConfigured, runDocSync } from "@/lib/stratt/doc-sync";
 import { recordAgentRun } from "@/lib/stratt/ledger";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { WORKSPACES, WORKSPACE_ORDER } from "@/lib/workspaces";
@@ -200,6 +201,17 @@ export async function POST(request: Request) {
       } catch (err) {
         console.warn("[call-summary] memory skipped", err instanceof StrattError ? err.code : err);
       }
+    }
+
+    // Best-effort: the Google Doc picks up this call after the response is sent; a Make.com outage never fails the digest.
+    if (docSyncConfigured()) {
+      after(async () => {
+        try {
+          await runDocSync(createSupabaseAdminClient(), { trigger: "post_call", force: true });
+        } catch (err) {
+          console.warn("[call-summary] post-call doc sync failed", err instanceof StrattError ? err.code : err instanceof Error ? err.message : err);
+        }
+      });
     }
 
     const ledgerVault = digest?.workspaces_touched[0];

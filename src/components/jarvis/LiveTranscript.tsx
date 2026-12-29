@@ -20,6 +20,7 @@ const TOOL_LABELS: Record<LiveToolName, string> = {
   send_approved_outreach: "Outreach send",
   promote_to_kdp_studio: "KDP Book Studio",
   send_reel_to_lorretta: "Reel to Lorretta",
+  sync_executive_doc: "Google Doc sync",
 };
 
 const toolLabel = (name: string) => TOOL_LABELS[name as LiveToolName] ?? name;
