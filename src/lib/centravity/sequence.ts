@@ -2,6 +2,15 @@
 
 export const CENTRAVITY_TRACK = "saas_pipeline";
 
+/** 60-day beta seat: $50/mo. */
+export const BETA_PRICE_CENTS = 5000;
+export const BETA_STAGE = "beta_50";
+
+/** Seeds the beta seat value when a Centravity card lands in Beta with no value set. */
+export function betaDefaultValue(workspaceId: string, stage: string, currentCents: number): { value_cents?: number } {
+  return workspaceId === "centravity" && stage === BETA_STAGE && !currentCents ? { value_cents: BETA_PRICE_CENTS } : {};
+}
+
 export const DEFAULT_CAL_URL = "https://cal.com/centravity/15min";
 /** Gmail warmup: live sends per America/Los_Angeles calendar day. */
 export const DEFAULT_DAILY_SEND_CAP = 20;

@@ -11,6 +11,8 @@ type DealCardProps = {
   canMoveBack: boolean;
   canMoveForward: boolean;
   busy: boolean;
+  /** Freshly created or imported: ringed in the accent color for a few seconds. */
+  highlighted?: boolean;
   onMove: (direction: -1 | 1) => void;
   onOpen: () => void;
 };
@@ -23,9 +25,12 @@ function previewMetadata(metadata: Tables<"pipeline_deals">["metadata"]): [strin
     .map(([key, value]) => [humanize(key), String(value)]);
 }
 
-export function DealCard({ deal, accent, canMoveBack, canMoveForward, busy, onMove, onOpen }: DealCardProps) {
+export function DealCard({ deal, accent, canMoveBack, canMoveForward, busy, highlighted = false, onMove, onOpen }: DealCardProps) {
   return (
-    <div className="group rounded-lg border border-line bg-panel-raised/70 transition hover:border-ink-faint/40">
+    <div
+      className={`group rounded-lg border border-line bg-panel-raised/70 transition hover:border-ink-faint/40 ${highlighted ? "animate-pulse" : ""}`}
+      style={highlighted ? { borderColor: accent, boxShadow: `0 0 0 2px ${accent}55` } : undefined}
+    >
       <button type="button" onClick={onOpen} className="block w-full p-3 text-left">
         <p className="line-clamp-2 text-[13px] leading-snug text-ink">{deal.entity_name}</p>
         <div className="mt-1.5 flex items-center justify-between font-mono text-[10px]">

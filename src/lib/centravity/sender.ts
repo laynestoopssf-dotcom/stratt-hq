@@ -240,6 +240,12 @@ export async function sendOutreachStep(admin: Admin, input: SendOutreachInput): 
       })
       .eq("id", row.id);
     if (error) throw new StrattError("outreach_update_failed", error.message, 500);
+    let queuedTaskStatus = task.status;
+    if (step === 1 && task.status !== "approved") {
+      const { error: taskError } = await admin.from("task_queue").update({ status: "approved" }).eq("id", task.id);
+      if (taskError) throw new StrattError("task_update_failed", taskError.message, 500);
+      queuedTaskStatus = "approved";
+    }
     return {
       ok: true,
       step_number: step,
@@ -251,7 +257,7 @@ export async function sendOutreachStep(admin: Admin, input: SendOutreachInput): 
       sent_at: null,
       to_email: row.to_email,
       deal_stage: deal.stage,
-      task_status: task.status,
+      task_status: queuedTaskStatus,
       next_step: null,
       sent_today: usage.sent,
       daily_cap: env.dailyCap,

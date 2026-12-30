@@ -4,7 +4,7 @@ import { z } from "zod";
 import { StrattError } from "@/lib/api/errors";
 import { AGENT_NAME_PATTERN, agentLabel } from "@/lib/agents";
 import { prepareOutreachStep, sendOutreachStep, suppressPendingOutreach } from "@/lib/centravity/sender";
-import { STEP_LABELS, TRANSPORT_LABELS, isOutreachClosed } from "@/lib/centravity/sequence";
+import { STEP_LABELS, TRANSPORT_LABELS, betaDefaultValue, isOutreachClosed } from "@/lib/centravity/sequence";
 import { prepareLorrettaHandoff, reelTitle, sendLorrettaHandoff } from "@/lib/heygen/lorrettaServer";
 import { REEL_SKILL_ID, REEL_WORKSPACE, parseReelDraft } from "@/lib/heygen/reel";
 import { KDP_SKILL, createKdpProject } from "@/lib/kdp/promote";
@@ -344,7 +344,9 @@ async function managePipelineDeal({ admin }: Ctx, args: Args<"manage_pipeline_de
     .from("pipeline_deals")
     .update({
       stage,
-      ...(args.value_usd === undefined ? {} : { value_cents: Math.round(args.value_usd * 100) }),
+      ...(args.value_usd !== undefined
+        ? { value_cents: Math.round(args.value_usd * 100) }
+        : betaDefaultValue(args.workspace_id, stage, deal.value_cents)),
       metadata,
       last_activity_at: now,
     })

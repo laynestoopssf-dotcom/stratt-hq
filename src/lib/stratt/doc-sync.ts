@@ -238,7 +238,7 @@ export async function buildExecutiveSnapshot(admin: Admin, trigger: DocSyncTrigg
   const centravity = [
     "Centravity",
     `- Pipeline (${saas.reduce((sum, row) => sum + row.count, 0)} deals): ${stageLine(saas)}`,
-    `- Active $75/mo beta pipeline: ${beta.length} seat${beta.length === 1 ? "" : "s"} · ${formatCents(betaCents)}/mo`,
+    `- Active $50/mo beta pipeline: ${beta.length} seat${beta.length === 1 ? "" : "s"} · ${formatCents(betaCents)}/mo`,
     `- Outreach: ${sent.length - sentDry} sent${sentDry ? ` (+${sentDry} dry runs)` : ""} · ${queued} queued${outreachFailed ? ` · ${outreachFailed} failed` : ""}`,
     ...missionLines(tasksIn("centravity"), (task) => task.title, false),
   ];

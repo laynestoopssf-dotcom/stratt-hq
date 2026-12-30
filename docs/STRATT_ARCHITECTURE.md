@@ -1215,3 +1215,68 @@ Scenario modules:
 - **Dry-run fallback:** server B reported `transport: dry_run`. The failed step was retried as `dry_run_<ms>` with no Make.com hit, and `dry_runs_today: 1` was not counted toward the cap.
 - **UI:** headless Chrome showed the "Cold Outreach · GMAIL VIA MAKE.COM LIVE" composer with the crimson compliance banner (`subject: "State Farm" (forbidden: state farm)`) and a disabled "Queue Step 3 for next weekday (cap reached)" button. At 390px there was no horizontal overflow.
 - **Cleanup:** 2 test deals, 2 tasks, 6 outreach rows, and 5 agent runs deleted. `npm run lint` and `npm run build` pass.
+
+## 21. Phase 3E: Centravity Pipeline UX Cleanup + In-App Apify Agency Lead Finder
+
+Phase 3E makes `/pipelines` the working surface for Centravity prospecting. Leads can be created, found, drafted, corrected, and sent without leaving the board. The three-layer compliance wall from Phase 3D (`compliance.ts`, the Migration 013 triggers, and the QC Critic) is unchanged and still gates every draft, queue, and send.
+
+### Shared lead pipeline (`src/lib/centravity/leads.ts`, server-only)
+`/api/webhooks/lead-ingest` (Make.com, shared secret) and the new owner-session routes run the same code:
+- **`upsertLeadDeal(admin, lead, origin)`** creates the prospect at `enriched` (deduped by email via `external_ref` / `metadata.email`), or refreshes metadata without moving the stage. `metadata.source` records the origin: `lead-ingest`, `manual_ui`, or `apify`.
+- **`planDraft(admin, lead, deal, { manual })`** queues one `cold_demo_outreach` task. The drawer's manual mode allows any open stage and re-drafts a failed task, or a finished task whose rows never landed. Once any step has been sent, it returns `skipped:already_contacted`.
+- **`runDraftJobs`** runs the Supervisor draft, the Critic, and one self-heal, three at a time, inside `after()`.
+- **`leadFromDeal(deal)`** rebuilds a lead from card metadata. It returns 422 `deal_missing_email` when the card has no recipient.
+
+### Owner routes (`requireOwner()` + service role; no webhook secret in the browser)
+| Route | Purpose |
+| --- | --- |
+| `POST /api/centravity/leads` | `{ origin: "manual_ui" \| "apify", leads: Lead[1..20] }` -> `ingestLeads` + background drafting. Used by **+ New Lead** and **Import Selected Leads**. |
+| `POST /api/centravity/draft-sequence` | `{ deal_id }` -> the drawer's **Draft 3-Step Sequence** / **Re-draft** button. |
+| `POST /api/centravity/recipient` | `{ deal_id, email }` -> updates `metadata.email`, the `lead:` `external_ref`, every unsent row's `to_email` (`draft` / `ready_to_send` / `queued` / `failed`), and the task's `draft_payload.to_email`. Returns 409 `email_in_use` if another prospect owns the address. |
+| `GET/POST /api/centravity/purge-samples` | GET previews and POST deletes Centravity cards whose `entity_name` starts with `Sample:`, whose `metadata.lead_source` is `simulator`, or whose email ends in `@resend.dev`. Their outreach rows and linked tasks go with them; `agent_runs` keep the ledger (`task_id` is set to null). |
+| `GET/POST /api/centravity/lead-finder` | GET returns setup state (`configured`, actor ids; never the token). POST runs the Apify search and returns a deduped preview. |
+
+### Apify lead finder (`src/lib/centravity/lead-finder.ts`)
+1. **`APIFY_ACTOR_ID`** (default `compass/crawler-google-places`) runs via `run-sync-get-dataset-items`, with the token sent as an `Authorization: Bearer` header. The input is `searchStringsArray: [carrier target]`, `locationQuery: "City, ST"`, `maxCrawledPlacesPerSearch` (5/10/20), `skipClosedPlaces`, and the `scrapeContacts` website-email add-on.
+2. **`APIFY_CONTACT_ACTOR_ID`** (default `vdrmota/contact-info-scraper`; set it to `none` to skip) runs only on places that still lack an email. Its input is `startUrls`, `maxRequestsPerStartUrl: 3`, `maxDepth: 1`, and `mergeContacts`. A failure here becomes a warning, not an error.
+3. **Normalization:**
+   - The owner name is parsed from titles like "Dana Whitfield - State Farm Insurance Agent".
+   - Asset, placeholder, and no-reply emails are dropped, and an address containing the contact's name is preferred.
+   - A full state name falls back to the searched state code.
+4. **Dedupe** against Centravity deals, by email or by normalized `agency + city + state`. Matches are flagged `already_in_pipeline`.
+5. The carrier target is used only as the Maps search string and as the internal `carrier_focus` tag (`state_farm` / `independent` / `other`). It never reaches outbound copy.
+
+Upstream failures map to `apify_auth_failed`, `apify_billing`, `apify_timeout`, `apify_unreachable`, and `apify_failed`, with sanitized messages. A missing token returns 503 `apify_not_configured`, and the modal shows a setup banner instead.
+
+### UI
+- **Centravity header:** **+ New Lead**, **🔍 Find Agency Leads**, and **Purge Sample / Test Cards** (which shows a preview list and a confirm). New and imported cards are fetched immediately and ringed in the accent color for 8 s. A new manual lead opens its drawer.
+- **Deal drawer:** `DealOutreachPanel` replaces the old read-only `OutreachHistory`. It shows either the drafting status, a failed-draft note plus **Draft 3-Step Sequence**, a missing-email **To:** input, or the full shared `OutreachComposer` with `showCritic` enabled. The composer now has:
+  - an editable **To:** field;
+  - an always-visible **Save Draft** button;
+  - an inline **QC Critic** verdict with **Re-run QC Critic** (locked once the task is `approved`).
+- **Step 1 queue sync:** a Step 1 send that is queued past the warmup cap now also marks the Flight Deck task `approved`, the same as a delivered send.
+
+### Beta pricing
+- The `beta_50` stage label is now `Beta ($50)`.
+- `BETA_PRICE_CENTS = 5000` (`sequence.ts`). `betaDefaultValue` seeds 5000 when a Centravity card with no value moves to Beta, from either the board or the voice tool.
+- Copy updated to $50/mo: Analytics KPI, doc-sync line, Memory placeholder, the `beta-outreach-cascade` playbook, and `wiki/centravity/brand-and-offer.md`.
+
+### Env (server-only)
+- `APIFY_API_TOKEN`: required for the lead finder.
+- `APIFY_ACTOR_ID` and `APIFY_CONTACT_ACTOR_ID`: optional overrides.
+
+### Verification (local, sends disabled)
+- **Pure tests:** title parsing, email picking, place dedupe and closed-place skip, website-email fill, `carrierFocusFor`, `betaDefaultValue`.
+- **Auth and setup:** unauthenticated calls return 401 on the new routes. The lead finder reports unconfigured, returns 503 on search, and rejects a size of 7.
+- **New Lead and recipient:**
+  - New Lead creates an `enriched` card with a lowercased email and `carrier_focus` metadata.
+  - A repeat submit refreshes the card instead of duplicating it, and a 21-lead import returns 400.
+  - Recipient edit updates the metadata and `external_ref`, returns 409 on a clash and 404 on an unknown deal, and with rows present re-points all 3 rows and the task payload.
+- **Purge preview:** it caught all three seeded patterns and excluded real leads.
+- **Drafting:**
+  - Draft 3-Step Sequence queued, and a second click returned `skipped:drafting_in_progress`.
+  - Gemini drafted 3 rows that passed the wall with no carrier mention, despite the title "State Farm Agent".
+  - The Critic re-ran at 0.95. The Step 1 dry run approved the task. The Critic then returned 409 `task_closed`, and a re-draft returned `skipped:already_contacted`.
+- **Queue sync:** with the cap at 1, Step 1 was queued for the next 16:00 UTC window and the task became `approved`.
+- **UI:** headless Chrome showed the board, both modals, and the drawer composer.
+- All test data was removed. `npm run typecheck`, `npm run lint`, and `npm run build` pass.

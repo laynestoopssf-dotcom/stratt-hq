@@ -4,7 +4,7 @@ import { ShieldAlert } from "lucide-react";
 import { Drawer } from "@/components/ui/Drawer";
 import { Badge } from "@/components/ui/Badge";
 import { JsonBlock } from "@/components/ui/JsonBlock";
-import { OutreachHistory } from "@/components/outreach/OutreachHistory";
+import { DealOutreachPanel } from "@/components/outreach/DealOutreachPanel";
 import { SectionLabel } from "@/components/ui/SectionLabel";
 import { formatCents, shortId, timeAgo } from "@/lib/format";
 import { humanize, type PipelineTrack, type WorkspaceConfig } from "@/lib/workspaces";
@@ -28,6 +28,7 @@ export function DealInspector({ deal, workspace, track, busy, onStageChange, onC
     <Drawer
       open
       onClose={onClose}
+      width={deal.workspace_id === "centravity" ? "lg" : "md"}
       accent={workspace.accent}
       title={deal.entity_name}
       subtitle={
@@ -79,7 +80,7 @@ export function DealInspector({ deal, workspace, track, busy, onStageChange, onC
           </dl>
         </section>
 
-        {deal.workspace_id === "centravity" && <OutreachHistory deal={deal} />}
+        {deal.workspace_id === "centravity" && <DealOutreachPanel key={deal.id} deal={deal} />}
 
         <section>
           <SectionLabel>Metadata</SectionLabel>

@@ -346,7 +346,7 @@ function AddMemory({ onSaved }: { onSaved: () => void }) {
         rows={2}
         maxLength={2000}
         disabled={saving}
-        placeholder='e.g. "Centravity beta 2.0 is a capped $75/mo rate."'
+        placeholder='e.g. "Centravity beta 2.0 is a capped $50/mo rate."'
         aria-label="New standing memory"
         className={`${INPUT} w-full resize-none py-2`}
       />

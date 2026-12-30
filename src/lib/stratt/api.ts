@@ -73,6 +73,18 @@ const ERROR_TITLES: Record<string, string> = {
   make_timeout: "Make.com timed out",
   make_unreachable: "Make.com unreachable",
   network: "Network error",
+  task_closed: "Critic is locked after approval",
+  deal_missing_email: "Prospect has no recipient email",
+  deal_not_found: "Prospect not found",
+  email_in_use: "Email belongs to another prospect",
+  skill_missing: "Outreach playbook missing",
+  deal_upsert_conflict: "Lead import collided; retry",
+  apify_not_configured: "Apify is not configured",
+  apify_auth_failed: "Apify token rejected",
+  apify_billing: "Apify credit exhausted",
+  apify_timeout: "Apify search timed out",
+  apify_unreachable: "Apify unreachable",
+  apify_failed: "Apify actor run failed",
 };
 
 export function strattErrorTitle(code: string, fallback: string): string {

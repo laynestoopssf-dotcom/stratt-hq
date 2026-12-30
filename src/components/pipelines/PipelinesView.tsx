@@ -1,27 +1,45 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ShieldAlert, TrendingUp } from "lucide-react";
 import { useToast } from "@/components/ui/Toast";
 import { useRealtimeTable } from "@/hooks/useRealtimeTable";
 import { formatCents } from "@/lib/format";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { WORKSPACES, WORKSPACE_ORDER, humanize, type WorkspaceSlug } from "@/lib/workspaces";
 import type { Tables } from "@/types/database";
 import { moveDealToStage } from "./advanceDeal";
 import { DealCard } from "./DealCard";
 import { DealInspector } from "./DealInspector";
+import { LeadFinderModal } from "./LeadFinderModal";
+import { NewLeadModal } from "./NewLeadModal";
+import { PurgeSamplesButton } from "./PurgeSamplesButton";
 
 const UNMAPPED = "__unmapped__";
+const HIGHLIGHT_MS = 8000;
 
 export function PipelinesView() {
   const toast = useToast();
-  const { rows: deals, loading, error, patchLocal } = useRealtimeTable("pipeline_deals", {
+  const { rows: deals, loading, error, patchLocal, upsertLocal } = useRealtimeTable("pipeline_deals", {
     orderBy: "last_activity_at",
   });
   const [active, setActive] = useState<WorkspaceSlug>("centravity");
   const [trackByWorkspace, setTrackByWorkspace] = useState<Partial<Record<WorkspaceSlug, string>>>({});
   const [openDealId, setOpenDealId] = useState<string | null>(null);
   const [busyDealId, setBusyDealId] = useState<string | null>(null);
+  const [modal, setModal] = useState<"new_lead" | "lead_finder" | null>(null);
+  const [highlighted, setHighlighted] = useState<Set<string>>(new Set());
+  const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  /** Pulls fresh cards in immediately (realtime may lag) and rings them on the board for a few seconds. */
+  async function spotlight(dealIds: string[]) {
+    if (!dealIds.length) return;
+    const { data } = await getSupabaseBrowserClient().from("pipeline_deals").select().in("id", dealIds);
+    data?.forEach(upsertLocal);
+    setHighlighted(new Set(dealIds));
+    if (highlightTimer.current) clearTimeout(highlightTimer.current);
+    highlightTimer.current = setTimeout(() => setHighlighted(new Set()), HIGHLIGHT_MS);
+  }
 
   const workspace = WORKSPACES[active];
   const trackKey = trackByWorkspace[active] ?? workspace.tracks[0].key;
@@ -37,7 +55,7 @@ export function PipelinesView() {
   async function moveTo(deal: Tables<"pipeline_deals">, stage: string) {
     if (stage === deal.stage) return;
     setBusyDealId(deal.id);
-    const { data, error: updateError } = await moveDealToStage(deal.id, stage);
+    const { data, error: updateError } = await moveDealToStage(deal, stage);
     setBusyDealId(null);
     if (updateError) {
       toast({ kind: "error", title: "Stage change failed", body: updateError.message });
@@ -126,6 +144,28 @@ export function PipelinesView() {
         </dl>
       </div>
 
+      {active === "centravity" && (
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setModal("new_lead")}
+            className="flex items-center gap-1.5 rounded-md bg-signal-cyan px-3 py-1.5 text-[11px] font-semibold text-obsidian transition hover:bg-signal-cyan/90"
+          >
+            + New Lead
+          </button>
+          <button
+            type="button"
+            onClick={() => setModal("lead_finder")}
+            className="flex items-center gap-1.5 rounded-md border border-signal-cyan/50 px-3 py-1.5 text-[11px] font-semibold text-signal-cyan transition hover:bg-signal-cyan/10"
+          >
+            🔍 Find Agency Leads
+          </button>
+          <div className="ml-auto">
+            <PurgeSamplesButton />
+          </div>
+        </div>
+      )}
+
       {workspace.airGapped && (
         <div className="mb-4 flex items-start gap-2 rounded-lg border border-signal-gold/40 bg-signal-gold/5 px-3 py-2 text-xs text-ink-dim">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-signal-gold" />
@@ -172,6 +212,7 @@ export function PipelinesView() {
                       canMoveBack={index > 0}
                       canMoveForward={index >= 0 && index < stages.length - 1}
                       busy={busyDealId === deal.id}
+                      highlighted={highlighted.has(deal.id)}
                       onMove={(direction) => step(deal, direction)}
                       onOpen={() => setOpenDealId(deal.id)}
                     />
@@ -193,6 +234,23 @@ export function PipelinesView() {
           onClose={() => setOpenDealId(null)}
         />
       )}
+
+      <NewLeadModal
+        open={modal === "new_lead"}
+        accent={WORKSPACES.centravity.accent}
+        onClose={() => setModal(null)}
+        onCreated={(dealId) => {
+          setModal(null);
+          setTrackByWorkspace((current) => ({ ...current, centravity: WORKSPACES.centravity.tracks[0].key }));
+          void spotlight([dealId]).then(() => setOpenDealId(dealId));
+        }}
+      />
+      <LeadFinderModal
+        open={modal === "lead_finder"}
+        accent={WORKSPACES.centravity.accent}
+        onClose={() => setModal(null)}
+        onImported={(dealIds) => void spotlight(dealIds)}
+      />
     </div>
   );
 }
