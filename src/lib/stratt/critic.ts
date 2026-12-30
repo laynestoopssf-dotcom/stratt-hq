@@ -8,6 +8,7 @@ import { recordAgentRun } from "./ledger";
 import { getSkill, type Skill } from "@/lib/skills/loader";
 import { loadBrandWikiContext } from "@/lib/wikis/server";
 import { REEL_SKILL_ID, reelPreflight } from "@/lib/heygen/reel";
+import { CENTRAVITY_CRITIC_RULES, isCentravityOutboundSkill, validateCentravityDraft } from "@/lib/centravity/compliance";
 import type { Database, Json, Tables } from "@/types/database";
 import type { CriticResult } from "./types";
 
@@ -77,6 +78,12 @@ function deterministicChecks(
 
   for (const term of findForbiddenTerms(corpus, skill?.forbidden_terms ?? [])) {
     violations.push(`Forbidden term used: "${term}"`);
+  }
+
+  if (task.workspace_id === "centravity") {
+    for (const violation of validateCentravityDraft(task.skill_name, task.draft_payload).violations) {
+      violations.push(`Centravity compliance wall: ${violation}`);
+    }
   }
 
   if (workspace.air_gapped) {
@@ -153,7 +160,7 @@ function criticPrompts(
 You did not write this draft. Your job is to find reasons it must NOT reach the CEO. Be strict, specific, and independent.
 
 ${BRAND_WALLS}
-${
+${workspace.id === "centravity" && isCentravityOutboundSkill(task.skill_name) ? `\n${CENTRAVITY_CRITIC_RULES}\n` : ""}${
   wiki
     ? `
 Venture brand wiki (verify brand facts, offers, specs, and compliance against it; a contradiction is a violation):

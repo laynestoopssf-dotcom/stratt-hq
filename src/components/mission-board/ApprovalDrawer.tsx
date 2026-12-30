@@ -28,6 +28,7 @@ import { WORKSPACES, humanize } from "@/lib/workspaces";
 import { shortId, timeAgo } from "@/lib/format";
 import { buildCursorCommand } from "@/lib/qRelay";
 import { REEL_SKILL_ID, REEL_WORKSPACE } from "@/lib/heygen/reel";
+import { validateCentravityDraft } from "@/lib/centravity/compliance";
 import type { Json, Tables, TablesUpdate } from "@/types/database";
 import { TASK_STATUS_COLORS } from "./taskStatus";
 
@@ -67,7 +68,10 @@ export function ApprovalDrawer({ task, supervisorName, onClose, onPatched }: App
   const closed = approved || task.status === "failed";
   const busy = pending !== null;
   const airGapEditPending = workspace.airGapped && dirty;
-  const canApprove = task.critic_passed && !closed && !parseError && !airGapEditPending;
+  const compliance =
+    task.workspace_id === "centravity" ? validateCentravityDraft(task.skill_name, parsedDraft ?? task.draft_payload) : null;
+  const complianceBlocked = Boolean(compliance && !compliance.valid);
+  const canApprove = task.critic_passed && !closed && !parseError && !airGapEditPending && !complianceBlocked;
 
   async function update(action: "save" | "approve" | "reject", patch: TablesUpdate<"task_queue">) {
     if (!task) return false;
@@ -243,11 +247,13 @@ export function ApprovalDrawer({ task, supervisorName, onClose, onPatched }: App
               type="button"
               disabled={!canApprove || busy}
               title={
-                airGapEditPending
-                  ? "Air-gap: save the edit so the Critic can re-check it"
-                  : task.critic_passed
-                    ? undefined
-                    : "Critic gate: the QC Critic must pass this mission first"
+                complianceBlocked
+                  ? "Centravity compliance wall: remove the carrier / Stoops references first"
+                  : airGapEditPending
+                    ? "Air-gap: save the edit so the Critic can re-check it"
+                    : task.critic_passed
+                      ? undefined
+                      : "Critic gate: the QC Critic must pass this mission first"
               }
               onClick={() => decide("approve")}
               className="flex items-center gap-1.5 rounded-md bg-signal-emerald px-3 py-2 text-xs font-semibold text-obsidian transition hover:bg-signal-emerald/90 disabled:opacity-40"
@@ -293,6 +299,20 @@ export function ApprovalDrawer({ task, supervisorName, onClose, onPatched }: App
               Air-gapped vault: any edit to the draft resets the Critic verdict (also enforced by a database
               trigger) and must pass a fresh QC check before approval.
             </p>
+          </div>
+        )}
+
+        {compliance && !compliance.valid && (
+          <div role="alert" className="rounded-lg border border-signal-crimson/40 bg-signal-crimson/10 p-3 text-[11px] text-signal-crimson">
+            <p className="mb-1 flex items-center gap-1.5 font-semibold">
+              <ShieldAlert className="h-4 w-4" />
+              Centravity compliance wall: approval and queueing are blocked (also enforced in the database)
+            </p>
+            <ul className="list-disc space-y-0.5 pl-5">
+              {compliance.violations.map((violation) => (
+                <li key={violation}>{violation}</li>
+              ))}
+            </ul>
           </div>
         )}
 

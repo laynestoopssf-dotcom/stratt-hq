@@ -13,6 +13,7 @@ import {
   canSendStep,
   formatDay,
   isDryRunId,
+  sendResultToast,
   stepRow,
   useDealOutreach,
   useOutreachConfig,
@@ -29,7 +30,7 @@ export function OutreachHistory({ deal }: { deal: Tables<"pipeline_deals"> }) {
 
   if (loading || steps.length === 0) return null;
 
-  const dryRun = !config?.resend_configured;
+  const dryRun = !config || config.transport === "dry_run";
   const step1SentAt = stepRow(steps, 1)?.sent_at;
   const followUpsOpen = deal.stage === "sequence_active";
 
@@ -42,11 +43,7 @@ export function OutreachHistory({ deal }: { deal: Tables<"pipeline_deals"> }) {
       toast({ kind: "error", title: strattErrorTitle(result.code, "Send failed"), body: result.message });
       return;
     }
-    toast({
-      kind: "success",
-      title: result.data.dry_run ? `Step ${step} recorded (dry run)` : `Step ${step} sent via Resend`,
-      body: `${result.data.to_email} - ${result.data.sent_24h} / ${result.data.daily_cap} sent today`,
-    });
+    toast(sendResultToast(result.data));
   }
 
   return (
@@ -56,7 +53,7 @@ export function OutreachHistory({ deal }: { deal: Tables<"pipeline_deals"> }) {
         {config && (
           <span className="font-mono text-[10px] text-ink-faint">
             {dryRun ? "dry run mode - " : ""}
-            {config.sent_24h} / {config.daily_cap} sent today
+            {config.sent_today} / {config.daily_cap} sent today{config.queued ? ` - ${config.queued} queued` : ""}
           </span>
         )}
       </div>
@@ -75,13 +72,15 @@ export function OutreachHistory({ deal }: { deal: Tables<"pipeline_deals"> }) {
                 <span className="ml-auto text-[11px] text-ink-faint">
                   {row.status === "sent"
                     ? `${formatDay(row.sent_at)}${isDryRunId(row.resend_id) ? " (dry run)" : ""}`
-                    : due
+                    : row.status === "queued"
+                      ? `sends ${formatDay(row.scheduled_for)}`
+                      : due
                       ? `due ${formatDay(due)}`
                       : ""}
                 </span>
               </div>
               <p className="mt-1 truncate text-xs text-ink-dim">{row.subject}</p>
-              {(row.status === "failed" || row.status === "suppressed") && row.error_note && (
+              {(row.status === "failed" || row.status === "suppressed" || row.status === "queued") && row.error_note && (
                 <p className="mt-1 text-[11px] text-ink-faint">{row.error_note}</p>
               )}
               {showSend && (

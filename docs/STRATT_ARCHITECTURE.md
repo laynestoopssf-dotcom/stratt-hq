@@ -996,7 +996,7 @@ Little Blueberry / NEON SAFARI / Bearded Apparel (pre-launch) / Open Engineering
 
 ========================================================================
 ```
-- **Sources:** `agent_cards` (active), `agent_runs` since midnight Pacific on the 1st (DST-aware), `pipeline_deals`, Centravity `outreach_emails` (live sends counted apart from `dry_run_` sends; queued = `draft` + `ready_to_send`), `task_queue`, Stoops reel drafts, `kdp_book_projects` not yet uploaded, open `dev_handoffs`, pinned `stratt_memories`, and the 5 latest `voice_call_logs`.
+- **Sources:** `agent_cards` (active), `agent_runs` since midnight Pacific on the 1st (DST-aware), `pipeline_deals`, Centravity `outreach_emails` (live sends counted apart from `dry_run_` sends; queued = `draft` + `ready_to_send` + `queued`), `task_queue`, Stoops reel drafts, `kdp_book_projects` not yet uploaded, open `dev_handoffs`, pinned `stratt_memories`, and the 5 latest `voice_call_logs`.
 - **Never synced:** `transcript_excerpt`, tool-action summaries, reel scripts, partner or deal names, and HeyGen or Drive links.
 - **Stoops air-gap:**
   - The Stoops section has only aggregate counts and public titles: the reel title is `<series>: <on-screen hook>`, else the mission title.
@@ -1099,3 +1099,119 @@ After `voice_call_logs` and the extracted memories are saved, `call-summary` sch
   - Sync Google Doc produced a toast, "Last synced now", the entry preview, and exactly one mock hit. Clicking again showed the "Nothing changed" toast and the Force new entry button, with no hit.
   - At 390px: no horizontal overflow.
 - **Cleanup:** the 19 ledger rows, the ZZ3C missions, the 3 test call digests, the 2 test memories, and the 2 test digest runs were deleted. Production missions and runs were untouched. `npm run lint` and `npm run build` pass.
+
+## 20. Phase 3D: Centravity Make.com Gmail Outreach Relay & Hard Carrier Compliance Wall
+
+Centravity prospects are mined internally (Apify) from captive agency directories, many of them State Farm offices. Outbound Centravity email must **never** reference State Farm, Stoops Insurance, or any of Layne's insurance-practice identities. Phase 3D adds a deterministic compliance wall in front of every approve, queue, and send. It also adds a Gmail fallback transport through Make.com (sender `centravitydemo@gmail.com`) with a daily warmup cap.
+
+### Compliance wall (`src/lib/centravity/compliance.ts`, client-safe)
+- **`validateCentravityOutboundCopy({ subject, body, from, replyTo }) -> { valid, violations[] }`**
+  - Phrase terms match case-insensitively on word boundaries, with any run of spaces, dots, underscores, or hyphens between words: `state farm` (which also matches `State-Farm` and `statefarm`), `good neighbor` / `neighbour`, `like a good neighbor`, `stoops insurance`, `bearded agent`.
+  - Handle terms match anywhere, including inside URLs and email addresses: `statefarm`, `beardedagentnw`, `inwinsurancegroup`, `laynestoopssf`.
+  - Each violation names the field, the exact matched text, and the term, for example `body: "State Farm" (forbidden: state farm)`. A span covered by a longer term is reported once.
+- **`validateCentravityDraft(skill, payload)`** runs the wall over every outbound field of a draft. Exempt: `demo_precall_brief` (Layne's internal brief) and `personalization_rationale` (never sent).
+- **`stripCarrierMentions(text)`** strips forbidden terms and carrier-domain URLs from scraped merge variables. It tidies the leftover separators and returns `null` when nothing meaningful remains.
+
+The wall is enforced in three places:
+
+| Gate | Where | Behavior |
+| --- | --- | --- |
+| **1. Prompts + Critic** | `drafter.ts` (`CENTRAVITY_DRAFTER_RULES` for Alfred, the Centravity Supervisor), `critic.ts` (`CENTRAVITY_CRITIC_RULES` + deterministic pre-flight) | Alfred frames copy around captive P&C agency floor scoreboards, producer commission pacing, and AI objection coaching, without naming any carrier. The Critic's pre-flight adds `Centravity compliance wall: <field>: "<text>"` violations, which force `passed=false`. They land in `critic_notes`, and the self-heal revision receives them. |
+| **2. Approve / queue** | Migration 013 triggers + Approval Drawer + Outreach Composer | `centravity_task_wall` refuses a Centravity outbound task entering `awaiting_layne` / `approved` with a forbidden term. `centravity_outreach_wall` refuses an `outreach_emails` row becoming `ready_to_send`, `queued`, or `sent` with one. The UI runs the same validator live: it shows a crimson banner listing each violation and disables Approve, Save, and Send/Queue. |
+| **3. Pre-send** | `sender.ts` `prepareOutreachStep` + `dispatch` | Validates subject, body (with footer), `CENTRAVITY_OUTREACH_FROM`, and `CENTRAVITY_REPLY_TO` and returns 422 `compliance_blocked` with the violations. Step 1 also validates the later draft steps it is about to promote. `dispatch()` re-validates the exact payload immediately before the Resend / Make.com call. |
+
+Both playbooks (`cold-demo-outreach.md`, `beta-outreach-cascade.md`) carry the new terms in `forbidden_terms` and use the captive P&C framing.
+
+### Migration 013 (`013_centravity_outbound_wall_and_send_queue.sql`)
+- `public.centravity_outbound_violations(text) -> text[]`: an immutable SQL mirror of the term list (keep it in sync with `CENTRAVITY_FORBIDDEN_TERMS`). Execute permission is granted to `authenticated` and `service_role` only.
+- `enforce_centravity_task_wall()` runs before insert or update of `status` / `draft_payload` on `task_queue`. It fires only when the status or payload actually changes.
+- `enforce_centravity_outreach_wall()` runs before insert or update of `status` / `subject` / `body_text` on `outreach_emails`.
+- The `outreach_emails.status` check now allows `queued`. A new column `scheduled_for timestamptz` is added, with `outreach_emails_queued_fields_chk` (a queued row needs `scheduled_for`) and a partial index on queued rows.
+- The trigger errors raise `check_violation` with `Centravity compliance wall: <field>: <terms>`, so PostgREST surfaces the exact violation in the browser toast.
+
+### Transport selection (`outreachTransport`)
+1. **Resend** if `RESEND_API_KEY` is set (it also needs `CENTRAVITY_OUTREACH_FROM`, otherwise 503 `outreach_misconfigured`).
+2. Otherwise **Gmail via Make.com** if `MAKE_CENTRAVITY_OUTREACH_WEBHOOK_URL` is a usable URL: https, or http on localhost only. An invalid URL returns 503 `webhook_url_invalid` rather than silently dry-running. A missing `STRATT_WEBHOOK_SECRET` returns 503 `secret_not_configured`.
+3. Otherwise a **dry run**: nothing leaves the building, and the provider id is `dry_run_<ms>`.
+
+`GET /api/stratt/send-outreach` reports `transport`, `make_configured`, `sent_today`, `dry_runs_today`, `queued`, `next_window_at`, and `cap_window`. It never returns the webhook URL or any key. The composer and history label sends as "via Resend" or "via Gmail via Make.com".
+
+### Make.com Gmail sender contract
+One POST per step to `MAKE_CENTRAVITY_OUTREACH_WEBHOOK_URL`, with headers `Content-Type: application/json` and `x-stratt-webhook-secret: <STRATT_WEBHOOK_SECRET>`, and a 25 s timeout:
+```json
+{
+  "packet_version": 1,
+  "outreach_id": "<outreach_emails.id uuid>",
+  "deal_id": "<pipeline_deals.id uuid>",
+  "to": "prospect@agency.com",
+  "subject": "Month-end pacing for your producers",
+  "text_body": "Hi Dana,\n\n...\n\nhttps://cal.com/...\n\nNot a calendar person? Just reply with a time that works and I'll send the invite.\n\nLayne Stoops | Centravity HQ\n\nIf this isn't a fit, just reply \"no thanks\" and I won't email again.\n<postal address>",
+  "html_body": "<p style=\"margin:0 0 14px\">Hi Dana,</p>...",
+  "cal_url": "https://cal.com/...",
+  "step_number": 1,
+  "reply_to": "layne@trycentravity.com",
+  "idempotency_key": "outreach-<32 hex>"
+}
+```
+The seven spec fields are always present. `step_number`, `reply_to` (null when unset), and `idempotency_key` (a hash of row id + subject + body, identical on retries) are additive.
+
+Scenario modules:
+1. **Webhooks > Custom webhook.** Add a filter that continues only when the header `x-stratt-webhook-secret` equals the secret, and answer 401 otherwise.
+2. **Gmail > Send an email**, using the `centravitydemo@gmail.com` connection:
+   - **To:** `{{to}}`
+   - **Subject:** `{{subject}}`
+   - **Content:** `{{html_body}}` (HTML), or `{{text_body}}` for plain text
+   - **Reply-To:** `{{reply_to}}` when present
+   - *Optional:* a Make.com Data store keyed by `idempotency_key` to drop accidental replays.
+3. **Webhooks > Webhook response** (optional but recommended): status `200`, `Content-Type: application/json`, body `{ "message_id": "{{2.id}}" }`. STRATT stores `make:<message_id>` in `outreach_emails.resend_id`. Without module 3, Make.com answers "Accepted" and STRATT stores `make:accepted_<ms>`.
+- **Errors:**
+  - A non-2xx response returns 502 `make_failed`, a timeout returns 504 `make_timeout`, and a network error returns 502 `make_unreachable`.
+  - The row is marked `failed` with the sanitized message; `failed` rows stay sendable for a retry.
+
+### Gmail warmup cap + weekday queue
+- **The cap:** `CENTRAVITY_DAILY_SEND_CAP` (default **20**) counts live sends (Resend or `make:` ids, never `dry_run_`) since midnight America/Los_Angeles (`sendWindowStart`, DST-aware).
+- **Overflow:** when the cap is full, an approved send is not refused. The step becomes `queued`, with `scheduled_for` set to 08:00 Pacific on the next weekday (`nextWeekdayWindow`: Friday, Saturday, and Sunday roll to Monday). The response carries `queued: true` and `scheduled_for`, and the UI toasts "Step N queued".
+- **The drain:** `GET /api/cron/outreach-queue` runs via Vercel Cron at `0 16 * * 1-5` (08:00 PST / 09:00 PDT) with `Authorization: Bearer <CRON_SECRET>` only; it skips Pacific weekends. It sends due rows oldest-first through `sendOutreachStep`, so every guard and the compliance wall run again at dispatch time. It stops when the cap fills again and rolls the remaining due rows to the next weekday window. The response is `{ due, sent, requeued, failed[] }`.
+- **Interaction with suppression:** `suppressPendingOutreach` (booked demo) also suppresses `queued` rows. The doc-sync snapshot counts `queued` with drafts.
+
+### Draft polish (`copy.ts`)
+- **Subject:** `ensureSubject()` never lets a subject go out empty. Step fallbacks are "Month-end pacing for your producers" and, for step 3, "Closing the loop on your floor scoreboard".
+- **Grammar:** `polishGrammar()` turns "an AI coaching" into "AI coaching" when it stands alone, but keeps "an AI coaching tool". It also fixes "a AI" to "an AI" and "an producer" to "a producer", and removes stray spaces before punctuation.
+- **Body:** `tidyBody()` rewrites every legacy sign-off ("Layne / Founder, Centravity HQ") to exactly **`Layne Stoops | Centravity HQ`**. It guarantees the `CENTRAVITY_CAL_URL` link in all three steps, followed by the low-friction reply option ("Not a calendar person? Just reply with a time that works and I'll send the invite."), then the signature and the opt-out line.
+
+### Internal carrier tagging (`/api/webhooks/lead-ingest`)
+- **New optional lead fields:**
+  - `carrier_focus` is normalized to a slug (`"State Farm"` becomes `state_farm`).
+  - `contact_title` holds the scraped job title.
+  - The existing `source` field (e.g. `apify`) is stored as `lead_source`.
+- **Internal record:** all of these, plus the raw scraped agency name, stay on the deal (`entity_name`, `metadata.carrier_focus`, `metadata.lead_source`, `metadata.title`) for internal filtering only.
+- **What templates see:** `outboundMergeVars(lead)` feeds the Alfred directive. It never includes `carrier_focus`, and it runs `stripCarrierMentions` on the agency name, title, and pain signal. A website on a carrier domain is dropped entirely. So "Dana Whitfield - State Farm Insurance Agent" becomes "Dana Whitfield - Insurance Agent", and "Your State Farm agency" cannot interpolate into cold copy.
+- **Task titles and rows:** mission titles and `outreach_emails.agency_name` use the stripped name (`outboundAgencyName`).
+
+### Verified (`next start`: server A on :3107 with the mock Make.com on 127.0.0.1:3199 and cap 2; server B on :3108 with the relay blanked)
+- **Validator script (22 checks):**
+  - Rejected: "State Farm", "State-Farm", `www.statefarm.com/...`, "Stoops Insurance", `laynestoopssf@gmail.com` as reply-to and from, "Like a Good Neighbor" (reported once), "good  neighbour", "The Bearded Agent", `beardedagentnw`, `inwinsurancegroup`.
+  - Passed: clean captive P&C floor-scoreboard copy signed `Layne Stoops | Centravity HQ`, plus near-misses ("state farmers market", "good neighborhood", "bearded agents").
+  - `stripCarrierMentions` produced the expected output for 6 agency-name and pain-signal cases.
+  - The SQL mirror returned identical results.
+- **Lead ingest:**
+  - Two Apify-style leads ("Dana Whitfield - State Farm Insurance Agent" with a statefarm.com website; "Marco Reyes Agency (State Farm)") were stored with `carrier_focus: state_farm` and `lead_source: apify`.
+  - Task titles were stripped.
+  - Alfred plus the Critic drafted both (PASS 0.98). All 6 steps had a non-empty subject, the Cal link, the reply option, and the exact signature, with no forbidden terms and no old signature.
+- **Approval gate:**
+  - An owner-session (browser-path) update to `approved` with "State Farm" was refused with `Centravity compliance wall: email_1_body: state farm`, and the task stayed `awaiting_layne`.
+  - Promoting a step containing `laynestoopssf@gmail.com` to `ready_to_send` was refused.
+- **Critic:** a "Like a good neighbor ... State Farm" subject auto-failed (score 0.20), with both violations quoted in `critic_notes`.
+- **Pre-send:**
+  - A `laynestoopssf@gmail.com` line in step 1 returned 422 `compliance_blocked` naming `body: "laynestoopssf"`.
+  - A "State Farm" step 2 subject blocked step 1.
+  - Make.com received zero requests from blocked sends.
+- **Make.com:**
+  - Step 1 was sent as `make:gmail-1`. The secret header matched, the packet had exactly the 11 keys, the ids and `to` were correct, `text_body` was signed and clean, and `html_body` linked the Cal URL.
+  - A Make 500 returned 502 `make_failed` and the row was marked `failed`.
+- **Cap + queue:**
+  - Step 2 was sent (2/2), and step 3 was queued for `2026-12-30T16:00Z` (Wednesday 08:00 PT) with no Make.com hit. Config showed `sent_today: 2`, `queued: 1`.
+  - Cron: no header and an owner cookie both returned 401. A valid Bearer with nothing due returned `due 0`. A due row while the cap was still full was requeued to the next window. After a fresh day, the queued step was sent (`make:gmail-3`, `scheduled_for` cleared).
+- **Dry-run fallback:** server B reported `transport: dry_run`. The failed step was retried as `dry_run_<ms>` with no Make.com hit, and `dry_runs_today: 1` was not counted toward the cap.
+- **UI:** headless Chrome showed the "Cold Outreach · GMAIL VIA MAKE.COM LIVE" composer with the crimson compliance banner (`subject: "State Farm" (forbidden: state farm)`) and a disabled "Queue Step 3 for next weekday (cap reached)" button. At 390px there was no horizontal overflow.
+- **Cleanup:** 2 test deals, 2 tasks, 6 outreach rows, and 5 agent runs deleted. `npm run lint` and `npm run build` pass.

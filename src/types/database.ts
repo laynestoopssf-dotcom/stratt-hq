@@ -496,6 +496,7 @@ export type Database = {
           error_note: string | null
           id: string
           resend_id: string | null
+          scheduled_for: string | null
           sent_at: string | null
           status: string
           step_number: number
@@ -515,6 +516,7 @@ export type Database = {
           error_note?: string | null
           id?: string
           resend_id?: string | null
+          scheduled_for?: string | null
           sent_at?: string | null
           status?: string
           step_number: number
@@ -533,6 +535,7 @@ export type Database = {
           error_note?: string | null
           id?: string
           resend_id?: string | null
+          scheduled_for?: string | null
           sent_at?: string | null
           status?: string
           step_number?: number
@@ -903,6 +906,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      centravity_outbound_violations: {
+        Args: { p_text: string }
+        Returns: string[]
+      }
       is_stratt_owner: { Args: Record<PropertyKey, never>; Returns: boolean }
       merge_reel_metadata: {
         Args: { p_approve?: boolean; p_patch: Json; p_task_id: string }

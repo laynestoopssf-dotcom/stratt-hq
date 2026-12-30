@@ -215,7 +215,7 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: "send_approved_outreach",
     description:
-      "Sends the next approved Centravity cold-outreach email (or a specific step) through the same gate as the Approval Drawer: Critic must have passed, step order, OBA forbidden terms, suppression, and the daily cap. TWO STEPS: first call with confirmed false to get the read_back (agency, email address, step, subject) and a confirmation_token. Read it to Layne; only after his explicit yes, call again with confirmed true and the token.",
+      "Sends the next approved Centravity cold-outreach email (or a specific step) through the same gate as the Approval Drawer: Critic must have passed, step order, OBA forbidden terms, the hard carrier compliance wall (never State Farm or Stoops Insurance), and suppression. Delivery is Resend, else Gmail via Make.com, else a dry run. Past the daily warmup cap the step is queued for the next weekday window instead of sent; say so in the read-back. TWO STEPS: first call with confirmed false to get the read_back (agency, email address, step, subject) and a confirmation_token. Read it to Layne; only after his explicit yes, call again with confirmed true and the token.",
     parametersJsonSchema: {
       type: "object",
       properties: {

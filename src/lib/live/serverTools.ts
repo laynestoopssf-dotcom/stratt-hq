@@ -4,7 +4,7 @@ import { z } from "zod";
 import { StrattError } from "@/lib/api/errors";
 import { AGENT_NAME_PATTERN, agentLabel } from "@/lib/agents";
 import { prepareOutreachStep, sendOutreachStep, suppressPendingOutreach } from "@/lib/centravity/sender";
-import { STEP_LABELS, isOutreachClosed } from "@/lib/centravity/sequence";
+import { STEP_LABELS, TRANSPORT_LABELS, isOutreachClosed } from "@/lib/centravity/sequence";
 import { prepareLorrettaHandoff, reelTitle, sendLorrettaHandoff } from "@/lib/heygen/lorrettaServer";
 import { REEL_SKILL_ID, REEL_WORKSPACE, parseReelDraft } from "@/lib/heygen/reel";
 import { KDP_SKILL, createKdpProject } from "@/lib/kdp/promote";
@@ -395,10 +395,14 @@ async function sendApprovedOutreach({ admin }: Ctx, args: Args<"send_approved_ou
   if (!taskId) throw new StrattError("outreach_missing", `${deal.entity_name} has no drafted outreach sequence yet.`, 404);
 
   const prepared = await prepareOutreachStep(admin, { taskId, stepNumber: args.step_number });
-  const { row, step, subject, text, dryRun, usage, env } = prepared;
+  const { row, step, subject, text, transport, dryRun, usage, env, capReached } = prepared;
   const scope = "send_approved_outreach";
   const payload = { deal_id: deal.id, task_id: taskId, row_id: row.id, step, subject, to: row.to_email };
-  const delivery = dryRun ? "a dry run (nothing leaves the building)" : "a real email through Resend";
+  const delivery = dryRun
+    ? "a dry run (nothing leaves the building)"
+    : capReached
+      ? `queued for the next weekday window, because today's ${env.dailyCap}-send warmup cap is used up`
+      : `a real email through ${TRANSPORT_LABELS[transport]}`;
   const readBack = `Sending ${STEP_LABELS[step]} to ${row.agency_name ?? deal.entity_name}, ${row.to_name ? `${row.to_name} at ` : ""}${row.to_email}. Subject: "${subject}". This is ${delivery}. Confirm?`;
   const details = {
     agency: row.agency_name ?? deal.entity_name,
@@ -408,8 +412,10 @@ async function sendApprovedOutreach({ admin }: Ctx, args: Args<"send_approved_ou
     step_label: STEP_LABELS[step],
     subject,
     body_preview: clip(text, 400),
+    transport,
     dry_run: dryRun,
-    sent_last_24h: usage.sent,
+    will_queue: capReached,
+    sent_today: usage.sent,
     daily_cap: env.dailyCap,
   };
 
@@ -420,7 +426,7 @@ async function sendApprovedOutreach({ admin }: Ctx, args: Args<"send_approved_ou
 
   const result = await sendOutreachStep(admin, { taskId, stepNumber: step });
   return {
-    summary: `${result.dry_run ? "dry run" : "sent"} step ${result.step_number} → ${clip(row.to_email, 30)}`,
+    summary: `${result.queued ? "queued" : result.dry_run ? "dry run" : "sent"} step ${result.step_number} → ${clip(row.to_email, 30)}`,
     output: { ...result, agency: row.agency_name ?? deal.entity_name },
   };
 }

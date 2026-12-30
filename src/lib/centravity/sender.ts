@@ -1,8 +1,9 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { StrattError } from "@/lib/api/errors";
-import { fillPlaceholders, tidyBody, toHtml, withFooter } from "./copy";
-import { isResendConfigured, outreachEnv, sentLast24h } from "./outreach";
+import { validateCentravityOutboundCopy } from "./compliance";
+import { ensureSubject, fillPlaceholders, tidyBody, toHtml, withFooter } from "./copy";
+import { outreachEnv, outreachTransport, providerId, sentToday, type OutreachEnv } from "./outreach";
 import {
   CENTRAVITY_TRACK,
   OUTREACH_STEPS,
@@ -10,23 +11,31 @@ import {
   emailBodyField,
   emailSubjectField,
   isOutreachClosed,
+  nextWeekdayWindow,
   stepDueAt,
   type OutreachStep,
+  type OutreachTransport,
   type SendOutreachResult,
 } from "./sequence";
 import { getSkill } from "@/lib/skills/loader";
 import { findForbiddenTerms } from "@/lib/stratt/critic";
 import type { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { asObject, furthestStage, trackStages } from "@/lib/webhooks/effects";
+import { readJsonObject } from "@/lib/webhooks/outbound";
 import type { Tables } from "@/types/database";
 
 type Admin = ReturnType<typeof createSupabaseAdminClient>;
 
 const RESEND_URL = "https://api.resend.com/emails";
+const MAKE_TIMEOUT_MS = 25_000;
 
 export type SendOutreachInput = { taskId: string; stepNumber?: OutreachStep; dryRun?: boolean };
 
+type Message = { rowId: string; dealId: string; step: OutreachStep; to: string; subject: string; text: string };
+
 const bareAddress = (value: string) => /<([^>]+)>/.exec(value)?.[1]?.trim() ?? value.trim();
+const idempotencyKey = (message: Message) =>
+  `outreach-${createHash("sha256").update(`${message.rowId}\n${message.subject}\n${message.text}`).digest("hex").slice(0, 32)}`;
 
 /** Prefers the task's draft_payload copy when Layne edited it after the outreach row was written. */
 function latestCopy(task: Tables<"task_queue">, row: Tables<"outreach_emails">, step: OutreachStep, calUrl: string) {
@@ -34,22 +43,30 @@ function latestCopy(task: Tables<"task_queue">, row: Tables<"outreach_emails">, 
   const subject = payload[emailSubjectField(step)];
   const body = payload[emailBodyField(step)];
   if (typeof subject === "string" && typeof body === "string" && Date.parse(task.updated_at) > Date.parse(row.updated_at)) {
-    return { subject: fillPlaceholders(subject, calUrl).slice(0, 200), body: tidyBody(body, calUrl, step) };
+    return { subject: ensureSubject(fillPlaceholders(subject, calUrl), step), body: tidyBody(body, calUrl) };
   }
-  return { subject: row.subject, body: row.body_text };
+  return { subject: ensureSubject(row.subject, step), body: row.body_text };
 }
 
-async function deliver(
-  env: ReturnType<typeof outreachEnv>,
-  message: { rowId: string; step: OutreachStep; to: string; subject: string; text: string },
-) {
-  const idempotency = createHash("sha256").update(`${message.rowId}\n${message.subject}\n${message.text}`).digest("hex").slice(0, 32);
+/** The hard Centravity wall (carrier and practice names in any header or body), as a 422 naming each violation. */
+function assertCompliant(env: OutreachEnv, copy: { subject: string; body: string }, label = "") {
+  const { valid, violations } = validateCentravityOutboundCopy({ ...copy, from: env.from, replyTo: env.replyTo });
+  if (!valid) {
+    throw new StrattError(
+      "compliance_blocked",
+      `Centravity compliance wall: ${violations.map((violation) => `${label}${violation}`).join("; ")}. Outbound copy must never name a carrier or Stoops Insurance.`,
+      422,
+    );
+  }
+}
+
+async function deliverViaResend(env: OutreachEnv, message: Message) {
   const response = await fetch(RESEND_URL, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${env.apiKey}`,
       "Content-Type": "application/json",
-      "Idempotency-Key": `outreach-${idempotency}`,
+      "Idempotency-Key": idempotencyKey(message),
     },
     body: JSON.stringify({
       from: env.from,
@@ -81,9 +98,60 @@ async function deliver(
   return body.id;
 }
 
+/** Make.com Gmail relay: one packet per step; the scenario sends from centravitydemo@gmail.com. */
+async function deliverViaMake(env: OutreachEnv, message: Message) {
+  const { url, secret } = env.make;
+  if (!url) throw new StrattError("webhook_url_invalid", "MAKE_CENTRAVITY_OUTREACH_WEBHOOK_URL is not a usable URL.", 503);
+  if (!secret) throw new StrattError("secret_not_configured", "STRATT_WEBHOOK_SECRET is not set, so Make.com cannot verify the send.", 503);
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-stratt-webhook-secret": secret },
+      body: JSON.stringify({
+        packet_version: 1,
+        outreach_id: message.rowId,
+        deal_id: message.dealId,
+        to: message.to,
+        subject: message.subject,
+        text_body: message.text,
+        html_body: toHtml(message.text),
+        cal_url: env.calUrl,
+        step_number: message.step,
+        reply_to: env.replyTo,
+        idempotency_key: idempotencyKey(message),
+      }),
+      signal: AbortSignal.timeout(MAKE_TIMEOUT_MS),
+      cache: "no-store",
+    });
+  } catch (err) {
+    const timedOut = err instanceof Error && err.name === "TimeoutError";
+    throw new StrattError(
+      timedOut ? "make_timeout" : "make_unreachable",
+      timedOut ? "Make.com did not answer the Gmail send within 25 seconds." : "Make.com could not be reached for the Gmail send.",
+      timedOut ? 504 : 502,
+    );
+  }
+  if (!response.ok) throw new StrattError("make_failed", `Make.com rejected the Gmail send (HTTP ${response.status}).`, 502);
+
+  const reply = await readJsonObject(response);
+  const messageId = typeof reply.message_id === "string" && /^[\w.@<>:+=-]{1,200}$/.test(reply.message_id) ? reply.message_id : null;
+  return providerId.make(messageId ?? `accepted_${Date.now()}`);
+}
+
+/** The final gate: the exact subject/body about to leave the building is re-validated, then dispatched. */
+async function dispatch(env: OutreachEnv, transport: OutreachTransport, message: Message) {
+  assertCompliant(env, { subject: message.subject, body: message.text });
+  if (transport === "resend") return deliverViaResend(env, message);
+  if (transport === "make_gmail") return deliverViaMake(env, message);
+  return providerId.dryRun();
+}
+
 /**
- * Every pre-send guard (critic gate, booked/suppressed/sent, step order, OBA forbidden terms, daily cap) without
- * sending anything. The voice tool reads this back to Layne before he confirms.
+ * Every pre-send guard (critic gate, booked/suppressed/sent, step order, compliance wall, playbook terms) without
+ * sending anything. `capReached` means a live send would be queued for the next weekday window instead.
+ * The voice tool reads this back to Layne before he confirms.
  */
 export async function prepareOutreachStep(admin: Admin, { taskId, stepNumber, dryRun: requestedDryRun }: SendOutreachInput) {
   const env = outreachEnv();
@@ -121,32 +189,81 @@ export async function prepareOutreachStep(admin: Admin, { taskId, stepNumber, dr
     throw new StrattError("step_out_of_order", `Send step ${step - 1} before step ${step}.`, 409);
   }
 
-  const dryRun = Boolean(requestedDryRun) || !isResendConfigured(env);
-  const usage = await sentLast24h(admin);
-  if (!dryRun && usage.sent >= env.dailyCap) {
-    throw new StrattError("send_cap_reached", `Daily cap reached: ${usage.sent} / ${env.dailyCap} sent in the last 24h.`, 429);
+  if (!requestedDryRun && !env.apiKey && env.make.invalid) {
+    throw new StrattError("webhook_url_invalid", "MAKE_CENTRAVITY_OUTREACH_WEBHOOK_URL must be https (http only for localhost).", 503);
   }
+  const transport: OutreachTransport = requestedDryRun ? "dry_run" : outreachTransport(env);
+  if (transport === "resend" && !env.from) {
+    throw new StrattError("outreach_misconfigured", "RESEND_API_KEY is set but CENTRAVITY_OUTREACH_FROM is missing.", 503);
+  }
+  const dryRun = transport === "dry_run";
+  const usage = await sentToday(admin);
+  const capReached = !dryRun && usage.sent >= env.dailyCap;
 
   const copy = latestCopy(task, row, step, env.calUrl);
   const text = withFooter(copy.body, env.postalAddress);
+  assertCompliant(env, { subject: copy.subject, body: text });
+  if (step === 1) {
+    // Step 1 promotes the later drafts to ready_to_send, so they must clear the wall now too.
+    for (const later of rows.filter((candidate) => candidate.step_number > 1 && candidate.status === "draft")) {
+      assertCompliant(env, { subject: later.subject, body: later.body_text }, `step ${later.step_number} `);
+    }
+  }
   const banned = findForbiddenTerms(`${copy.subject}\n${text}`, (await getSkill(task.skill_name))?.forbidden_terms ?? []);
   if (banned.length) {
     throw new StrattError("forbidden_terms", `Edited copy breaks the OBA wall: ${banned.join(", ")}. Re-run the Critic.`, 422);
   }
 
-  return { env, task, deal, rows, row, step, subject: copy.subject, text, dryRun, usage };
+  return { env, task, deal, rows, row, step, subject: copy.subject, text, transport, dryRun, usage, capReached };
 }
 
-/** Sends one approved Centravity outreach step via Resend (or records a dry run), then advances the prospect. */
+/**
+ * Sends one approved Centravity outreach step (Resend, else Make.com Gmail, else a dry run) and advances the
+ * prospect. Past the daily warmup cap the step is queued for the next weekday window instead.
+ */
 export async function sendOutreachStep(admin: Admin, input: SendOutreachInput): Promise<SendOutreachResult> {
-  const { env, task, deal, rows, row, step, subject, text, dryRun, usage } = await prepareOutreachStep(admin, input);
+  const { env, task, deal, rows, row, step, subject, text, transport, dryRun, usage, capReached } = await prepareOutreachStep(
+    admin,
+    input,
+  );
+
+  if (capReached) {
+    const scheduledFor = nextWeekdayWindow().toISOString();
+    const { error } = await admin
+      .from("outreach_emails")
+      .update({
+        status: "queued",
+        scheduled_for: scheduledFor,
+        subject,
+        body_text: text,
+        error_note: `Warmup cap ${usage.sent}/${env.dailyCap} reached; queued for the next weekday window.`,
+      })
+      .eq("id", row.id);
+    if (error) throw new StrattError("outreach_update_failed", error.message, 500);
+    return {
+      ok: true,
+      step_number: step,
+      transport,
+      dry_run: false,
+      queued: true,
+      scheduled_for: scheduledFor,
+      resend_id: null,
+      sent_at: null,
+      to_email: row.to_email,
+      deal_stage: deal.stage,
+      task_status: task.status,
+      next_step: null,
+      sent_today: usage.sent,
+      daily_cap: env.dailyCap,
+    };
+  }
 
   let resendId: string;
   try {
-    resendId = dryRun ? `dry_run_${Date.now()}` : await deliver(env, { rowId: row.id, step, to: row.to_email, subject, text });
+    resendId = await dispatch(env, transport, { rowId: row.id, dealId: deal.id, step, to: row.to_email, subject, text });
   } catch (err) {
     if (err instanceof StrattError) {
-      await admin.from("outreach_emails").update({ status: "failed", error_note: err.message }).eq("id", row.id);
+      await admin.from("outreach_emails").update({ status: "failed", error_note: err.message.slice(0, 500) }).eq("id", row.id);
     }
     throw err;
   }
@@ -154,7 +271,7 @@ export async function sendOutreachStep(admin: Admin, input: SendOutreachInput): 
   const sentAt = new Date().toISOString();
   const { error: sentError } = await admin
     .from("outreach_emails")
-    .update({ status: "sent", sent_at: sentAt, resend_id: resendId, subject, body_text: text, error_note: null })
+    .update({ status: "sent", sent_at: sentAt, resend_id: resendId, subject, body_text: text, error_note: null, scheduled_for: null })
     .eq("id", row.id);
   if (sentError) throw new StrattError("outreach_update_failed", sentError.message, 500);
 
@@ -179,7 +296,7 @@ export async function sendOutreachStep(admin: Admin, input: SendOutreachInput): 
     .update({
       stage,
       last_activity_at: sentAt,
-      metadata: { ...asObject(deal.metadata), last_outreach_step: step, last_outreach_at: sentAt },
+      metadata: { ...asObject(deal.metadata), last_outreach_step: step, last_outreach_at: sentAt, last_outreach_transport: transport },
     })
     .eq("id", deal.id);
   if (dealError) throw new StrattError("deal_update_failed", dealError.message, 500);
@@ -191,25 +308,78 @@ export async function sendOutreachStep(admin: Admin, input: SendOutreachInput): 
   return {
     ok: true,
     step_number: step,
+    transport,
     dry_run: dryRun,
+    queued: false,
+    scheduled_for: null,
     resend_id: resendId,
     sent_at: sentAt,
     to_email: row.to_email,
     deal_stage: stage,
     task_status: taskStatus,
     next_step: nextStep ? { step_number: nextStep, due_at: stepDueAt(step1SentAt, nextStep)?.toISOString() ?? null } : null,
-    sent_24h: usage.sent + (dryRun ? 0 : 1),
+    sent_today: usage.sent + (dryRun ? 0 : 1),
     daily_cap: env.dailyCap,
   };
+}
+
+export type QueueDrainResult = { due: number; sent: number; requeued: number; failed: { row_id: string; code: string }[] };
+
+/**
+ * Weekday cron: sends queued steps that are due, oldest first, until the warmup cap is hit again. Each send
+ * goes through sendOutreachStep, so every guard and the compliance wall run again at dispatch time.
+ */
+export async function drainOutreachQueue(admin: Admin, now = new Date()): Promise<QueueDrainResult> {
+  const { data: due, error } = await admin
+    .from("outreach_emails")
+    .select("id, task_id, step_number")
+    .eq("status", "queued")
+    .lte("scheduled_for", now.toISOString())
+    .order("scheduled_for")
+    .order("step_number")
+    .limit(100);
+  if (error) throw new StrattError("outreach_lookup_failed", error.message, 500);
+
+  const result: QueueDrainResult = { due: due.length, sent: 0, requeued: 0, failed: [] };
+  for (const row of due) {
+    if (!row.task_id) {
+      result.failed.push({ row_id: row.id, code: "task_missing" });
+      continue;
+    }
+    try {
+      const sent = await sendOutreachStep(admin, { taskId: row.task_id, stepNumber: row.step_number as OutreachStep });
+      if (sent.queued) {
+        result.requeued++;
+        break;
+      }
+      result.sent++;
+    } catch (err) {
+      const code = err instanceof StrattError ? err.code : "unexpected";
+      result.failed.push({ row_id: row.id, code });
+      if (err instanceof StrattError && !["already_booked", "suppressed", "already_sent"].includes(code)) {
+        await admin.from("outreach_emails").update({ status: "failed", error_note: err.message.slice(0, 500) }).eq("id", row.id).eq("status", "queued");
+      }
+    }
+  }
+  // Anything still due after the cap re-fills rolls to the next weekday window.
+  if (result.requeued) {
+    const { count } = await admin
+      .from("outreach_emails")
+      .update({ scheduled_for: nextWeekdayWindow(now).toISOString() }, { count: "exact" })
+      .eq("status", "queued")
+      .lte("scheduled_for", now.toISOString());
+    result.requeued += count ?? 0;
+  }
+  return result;
 }
 
 /** A booked demo (or a manual move past cold outreach) ends the sequence: every unsent step is suppressed. */
 export async function suppressPendingOutreach(admin: Admin, dealId: string, note: string) {
   const { data, error } = await admin
     .from("outreach_emails")
-    .update({ status: "suppressed", error_note: note.slice(0, 500) })
+    .update({ status: "suppressed", error_note: note.slice(0, 500), scheduled_for: null })
     .eq("deal_id", dealId)
-    .in("status", ["draft", "ready_to_send", "failed"])
+    .in("status", ["draft", "ready_to_send", "queued", "failed"])
     .select("step_number");
   if (error) throw new StrattError("outreach_update_failed", error.message, 500);
   return (data ?? []).map((row) => row.step_number).sort();

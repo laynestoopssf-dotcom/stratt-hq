@@ -5,7 +5,9 @@ const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 export type OutboundWebhook = { url: URL | null; invalid: boolean; secret: string | null };
 
 /** A Make.com scenario URL from env, plus STRATT_WEBHOOK_SECRET for the `x-stratt-webhook-secret` header. */
-export function outboundWebhook(envName: "MAKE_LORRETTA_WEBHOOK_URL" | "MAKE_DOC_SYNC_WEBHOOK_URL"): OutboundWebhook {
+export function outboundWebhook(
+  envName: "MAKE_LORRETTA_WEBHOOK_URL" | "MAKE_DOC_SYNC_WEBHOOK_URL" | "MAKE_CENTRAVITY_OUTREACH_WEBHOOK_URL",
+): OutboundWebhook {
   const raw = process.env[envName]?.trim();
   const secret = process.env.STRATT_WEBHOOK_SECRET?.trim() || null;
   if (!raw) return { url: null, invalid: false, secret };

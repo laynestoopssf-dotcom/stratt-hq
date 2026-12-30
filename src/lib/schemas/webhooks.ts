@@ -75,7 +75,14 @@ export const leadSchema = z.object({
   city: optionalText(80),
   state: optionalText(40),
   pain_signal: optionalText(500),
+  /** Scraped job title, e.g. "Agency Owner". Carrier names are stripped before it reaches any template. */
+  contact_title: optionalText(120),
   source: optionalText(80),
+  /** Internal-only filter tag (e.g. "state_farm"); stored on the deal, never passed to outbound copy. */
+  carrier_focus: z.preprocess(
+    (value) => (typeof value === "string" ? value.trim().toLowerCase().replace(/[\s-]+/g, "_") || undefined : value ?? undefined),
+    z.string().regex(/^[a-z0-9_]{1,40}$/, "carrier_focus must be a short slug like state_farm").optional(),
+  ),
   auto_draft: z.boolean().default(true),
 });
 

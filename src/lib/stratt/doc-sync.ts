@@ -233,7 +233,7 @@ export async function buildExecutiveSnapshot(admin: Admin, trigger: DocSyncTrigg
   const betaCents = beta.reduce((sum, deal) => sum + deal.value_cents, 0);
   const sent = outreachRows.filter((row) => row.status === "sent");
   const sentDry = sent.filter((row) => row.resend_id?.startsWith("dry_run_")).length;
-  const queued = outreachRows.filter((row) => row.status === "draft" || row.status === "ready_to_send").length;
+  const queued = outreachRows.filter((row) => ["draft", "ready_to_send", "queued"].includes(row.status)).length;
   const outreachFailed = outreachRows.filter((row) => row.status === "failed").length;
   const centravity = [
     "Centravity",

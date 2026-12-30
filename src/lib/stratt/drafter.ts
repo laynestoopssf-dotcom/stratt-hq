@@ -2,6 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { ORCHESTRATOR_MODEL, generateJson, type GeminiResult } from "@/lib/gemini/client";
 import { hasCustomName } from "@/lib/agents";
+import { CENTRAVITY_DRAFTER_RULES, isCentravityOutboundSkill } from "@/lib/centravity/compliance";
 import type { Skill } from "@/lib/skills/loader";
 import type { Tables } from "@/types/database";
 
@@ -104,6 +105,7 @@ Vault compliance rules (JSON):
 ${JSON.stringify(workspace.compliance_rules, null, 2)}
 
 Never use these terms or close paraphrases: ${JSON.stringify(skill.forbidden_terms)}.
+${workspace.id === "centravity" && isCentravityOutboundSkill(skill.skill_id) ? `\n${CENTRAVITY_DRAFTER_RULES}\n` : ""}
 If the CEO directive asks for something the compliance wall forbids, stay inside the wall and deliver the compliant version of the work.`;
 
   const prompt = revision

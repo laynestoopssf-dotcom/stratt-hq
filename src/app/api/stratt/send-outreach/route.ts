@@ -2,10 +2,12 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireOwner } from "@/lib/auth/requireOwner";
 import { apiError, errorResponse } from "@/lib/api/errors";
-import { isResendConfigured, outreachEnv, sentLast24h } from "@/lib/centravity/outreach";
+import { isResendConfigured, outreachEnv, outreachTransport, sentToday } from "@/lib/centravity/outreach";
 import { sendOutreachStep } from "@/lib/centravity/sender";
-import type { OutreachConfig } from "@/lib/centravity/sequence";
+import { SEND_WINDOW_TZ, nextWeekdayWindow, type OutreachConfig } from "@/lib/centravity/sequence";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+
+export const maxDuration = 60;
 
 const sendSchema = z.object({
   task_id: z.uuid(),
@@ -13,21 +15,26 @@ const sendSchema = z.object({
   dry_run: z.boolean().optional(),
 });
 
-/** Cockpit config for the Approval Drawer: whether Resend is live and today's cap usage. Never returns secrets. */
+/** Cockpit config for the Approval Drawer: the active transport and today's warmup usage. Never returns secrets. */
 export async function GET() {
   const auth = await requireOwner();
   if (!auth.ok) return auth.response;
   try {
     const env = outreachEnv();
-    const { sent, dryRuns } = await sentLast24h(createSupabaseAdminClient());
+    const { sent, dryRuns, queued } = await sentToday(createSupabaseAdminClient());
     const config: OutreachConfig = {
+      transport: outreachTransport(env),
       resend_configured: isResendConfigured(env),
+      make_configured: Boolean(env.make.url && env.make.secret),
       from: env.from,
       reply_to: env.replyTo,
       cal_url: env.calUrl,
       daily_cap: env.dailyCap,
-      sent_24h: sent,
-      dry_runs_24h: dryRuns,
+      cap_window: SEND_WINDOW_TZ,
+      sent_today: sent,
+      dry_runs_today: dryRuns,
+      queued,
+      next_window_at: nextWeekdayWindow().toISOString(),
       postal_address_set: Boolean(env.postalAddress),
     };
     return NextResponse.json(config);
@@ -36,7 +43,7 @@ export async function GET() {
   }
 }
 
-/** Sends one approved Centravity outreach step via Resend (or records a dry run), then advances the prospect. */
+/** Sends one approved Centravity outreach step (Resend, Make.com Gmail, or a dry run), or queues it past the cap. */
 export async function POST(request: Request) {
   const auth = await requireOwner();
   if (!auth.ok) return auth.response;

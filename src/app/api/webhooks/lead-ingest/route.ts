@@ -1,7 +1,14 @@
 import { NextResponse, after } from "next/server";
 import { z } from "zod";
 import { StrattError, apiError, errorResponse } from "@/lib/api/errors";
-import { buildOutreachDirective, findCentravityDeal, leadRef, outreachEnv, writeOutreachRows } from "@/lib/centravity/outreach";
+import {
+  buildOutreachDirective,
+  findCentravityDeal,
+  leadRef,
+  outboundAgencyName,
+  outreachEnv,
+  writeOutreachRows,
+} from "@/lib/centravity/outreach";
 import { CENTRAVITY_TRACK } from "@/lib/centravity/sequence";
 import { isGeminiConfigured } from "@/lib/gemini/client";
 import { leadIngestSchema, type Lead } from "@/lib/schemas/webhooks";
@@ -36,16 +43,22 @@ type LeadOutcome = {
 const compact = (fields: Record<string, string | undefined>) =>
   Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as Record<string, string>;
 
-/** Creates the prospect at `enriched`, or refreshes metadata on an existing card without moving its stage. */
+/**
+ * Creates the prospect at `enriched`, or refreshes metadata on an existing card without moving its stage.
+ * The raw scraped fields plus `carrier_focus` / `lead_source` stay on the deal for internal filtering only;
+ * outbound templates read carrier-stripped merge variables (outboundMergeVars).
+ */
 async function upsertLeadDeal(admin: Admin, lead: Lead): Promise<{ deal: Deal; created: boolean }> {
   const signals = compact({
     email: lead.contact_email,
     contact: lead.contact_name,
+    title: lead.contact_title,
     city: lead.city,
     state: lead.state,
     website_url: lead.website_url,
     pain_signal: lead.pain_signal,
     lead_source: lead.source,
+    carrier_focus: lead.carrier_focus,
   });
   const now = new Date().toISOString();
 
@@ -105,7 +118,7 @@ async function planDraft(
   const task = await queueTaskOnce(admin, {
     workspace_id: WORKSPACE,
     skill_name: SKILL_ID,
-    title: `Cold outreach: ${lead.agency_name} (${lead.contact_name})`,
+    title: `Cold outreach: ${outboundAgencyName(lead.agency_name, lead.contact_name)} (${lead.contact_name})`,
     event_key: eventKey,
     status: "researching",
     critic_notes: `Queued by lead-ingest${lead.source ? ` (${lead.source})` : ""}; Supervisor drafting.`,
