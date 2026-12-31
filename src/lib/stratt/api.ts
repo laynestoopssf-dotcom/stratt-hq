@@ -32,6 +32,7 @@ export async function callStratt<T>(path: string, body?: unknown, method?: "POST
 const ERROR_TITLES: Record<string, string> = {
   gemini_not_configured: "Gemini is not configured",
   gemini_key_invalid: "Gemini API key rejected",
+  playbooks_invalid: "Playbook frontmatter invalid",
   gemini_rate_limited: "Gemini rate limit reached",
   gemini_bad_output: "Gemini returned unusable output",
   gemini_error: "Gemini request failed",

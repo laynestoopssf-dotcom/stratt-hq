@@ -1,5 +1,6 @@
 import "server-only";
-import { GoogleGenAI, Modality, type FunctionDeclaration, type LiveConnectConfig } from "@google/genai";
+import { ApiError, GoogleGenAI, Modality, type FunctionDeclaration, type LiveConnectConfig } from "@google/genai";
+import { StrattError } from "@/lib/api/errors";
 import { Constants } from "@/types/database";
 import { AUTONOMY_MODES } from "@/lib/agents";
 import { MEMORY_CATEGORIES } from "@/lib/memory/shared";
@@ -338,7 +339,17 @@ export async function mintLiveToken({
   /** Executive Continuity & Roster block, loaded from the database by the caller. */
   continuity: string;
 }) {
-  const [model, persona] = await Promise.all([resolveLiveModel(), personaInstruction(continuity)]);
+  const [model, persona] = await Promise.all([
+    resolveLiveModel().catch((err: unknown) => {
+      logUpstream("models.list", err);
+      throw toGeminiError(err, "live model lookup");
+    }),
+    personaInstruction(continuity).catch((err: unknown) => {
+      const reason = err instanceof Error ? err.message.split("\n")[0] : "unknown error";
+      console.error("[live-token] persona failed:", reason);
+      throw new StrattError("playbooks_invalid", `Stratt's persona could not load the playbooks: ${reason}`, 500);
+    }),
+  ]);
   const now = Date.now();
   const newSessionExpiresAt = new Date(now + 2 * 60_000).toISOString();
   const expiresAt = new Date(now + 30 * 60_000).toISOString();
@@ -356,6 +367,15 @@ export async function mintLiveToken({
     if (!token.name) throw new GeminiError("gemini_bad_output", "Gemini returned an empty Live token.");
     return { token: token.name, model, voice, expiresAt, newSessionExpiresAt, apiVersion: API_VERSION } as const;
   } catch (err) {
+    logUpstream(`authTokens.create (${model})`, err);
     throw toGeminiError(err, model);
   }
+}
+
+/** Google's status and reason for server logs. Error bodies never echo the key, but any key-shaped string is redacted. */
+function logUpstream(stage: string, err: unknown) {
+  const key = process.env.GEMINI_API_KEY;
+  const raw = err instanceof Error ? err.message : String(err);
+  const reason = (key ? raw.split(key).join("<GEMINI_API_KEY>") : raw).replace(/AIza[\w-]{20,}|AQ\.[\w-]{20,}/g, "<redacted-key>");
+  console.error(`[live-token] ${stage} failed`, { status: err instanceof ApiError ? err.status : undefined, reason: reason.slice(0, 500) });
 }

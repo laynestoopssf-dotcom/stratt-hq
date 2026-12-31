@@ -39,7 +39,7 @@ output_fields:
     description: Exactly three outreach emails (day 0, day 3, day 7). Each item includes a subject line and body.
   - name: demo_cta
     type: string
-    description: The closing call to action for a 15-minute Cal.com demo, including the Beta 2.0 offer: $75/month for 60 days.
+    description: "The closing call to action for a 15-minute Cal.com demo, including the Beta 2.0 offer: $75/month for 60 days."
 ---
 
 # Beta Outreach Cascade (Centravity)

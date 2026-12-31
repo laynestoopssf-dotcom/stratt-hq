@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireOwner } from "@/lib/auth/requireOwner";
-import { apiError } from "@/lib/api/errors";
+import { StrattError, apiError, errorResponse } from "@/lib/api/errors";
 import { GeminiError, isGeminiConfigured } from "@/lib/gemini/client";
 import { mintLiveToken } from "@/lib/gemini/live";
 import { loadContinuityBlock } from "@/lib/memory/server";
@@ -51,10 +51,11 @@ export async function POST(request: Request) {
     });
     return NextResponse.json({ ...minted, continuity: continuity.counts } satisfies LiveTokenResponse, { headers: NO_STORE });
   } catch (err) {
-    console.error("[live-token]", err);
+    console.error("[live-token]", err instanceof Error ? `${err.name}: ${err.message}` : err);
     if (err instanceof GeminiError && err.code !== "gemini_error") {
       return noStore(apiError(err.status, err.code, err.message));
     }
+    if (err instanceof StrattError) return noStore(errorResponse(err));
     return noStore(apiError(502, "gemini_error", "Could not mint a Gemini Live session token."));
   }
 }

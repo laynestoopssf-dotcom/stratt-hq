@@ -71,7 +71,13 @@ export async function loadSkills(): Promise<Skill[]> {
       const match = FRONTMATTER.exec(raw);
       if (!match) throw new Error(`${relative}: missing frontmatter`);
 
-      const parsed = frontmatterSchema.safeParse(parse(match[1]));
+      let frontmatter: unknown;
+      try {
+        frontmatter = parse(match[1]);
+      } catch (err) {
+        throw new Error(`${relative}: invalid YAML frontmatter (quote values that contain ": "). ${err instanceof Error ? err.message : err}`);
+      }
+      const parsed = frontmatterSchema.safeParse(frontmatter);
       if (!parsed.success) {
         throw new Error(`${relative}: ${z.prettifyError(parsed.error)}`);
       }
