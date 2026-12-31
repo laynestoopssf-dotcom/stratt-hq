@@ -243,7 +243,7 @@ export function PipelinesView() {
         open={modal === "new_lead"}
         accent={WORKSPACES.centravity.accent}
         onClose={() => setModal(null)}
-        onCreated={(dealId) => {
+        onOpenDeal={(dealId) => {
           setModal(null);
           setTrackByWorkspace((current) => ({ ...current, centravity: WORKSPACES.centravity.tracks[0].key }));
           void spotlight([dealId]).then(() => setOpenDealId(dealId));

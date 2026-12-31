@@ -23,12 +23,25 @@ export function carrierFocusFor(target: string) {
 export const pipelineLeadsSchema = z.object({
   origin: z.enum(["manual_ui", "apify"]),
   leads: z.array(leadSchema).min(1).max(MAX_IMPORT_LEADS),
+  /** + New Lead only: insert a separate card even though another card already uses this exact email. */
+  allow_duplicate_email: z.boolean().default(false),
 });
+
+export type DuplicateLeadInfo = { deal_id: string; title: string; contact_name: string | null; stage: string };
 
 export type PipelineLeadsResult = {
   ok: true;
   received: number;
-  results: { email: string; deal_id: string; deal_created: boolean; stage: string; task_id?: string; drafting: string }[];
+  results: {
+    email: string;
+    deal_id: string;
+    deal_created: boolean;
+    stage: string;
+    task_id?: string;
+    drafting: string;
+    deduped?: true;
+    existing?: DuplicateLeadInfo;
+  }[];
 };
 
 export const recipientSchema = z.object({

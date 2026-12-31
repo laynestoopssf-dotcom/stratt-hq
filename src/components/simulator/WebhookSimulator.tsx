@@ -8,10 +8,11 @@ import type {
   BlueberryOptinPayload,
   CalBookingPayload,
   LeadPayload,
+  OutreachReplyPayload,
   PartnerIntakePayload,
   StripeMerchPayload,
 } from "@/lib/schemas/webhooks";
-import { WORKSPACES, type WorkspaceSlug } from "@/lib/workspaces";
+import { WORKSPACES, humanize, type WorkspaceSlug } from "@/lib/workspaces";
 
 type Json = Record<string, unknown>;
 
@@ -139,6 +140,27 @@ const SCENARIOS: Scenario[] = [
       scheduled_at: tomorrowAt(10),
     }),
     summarize: (body) => `Prospect at ${body.stage}. ${sla(body)}. Reschedule follow-up queued.`,
+  },
+  {
+    id: "outreach-reply",
+    label: "Prospect Replies to Cold Outreach",
+    detail: "outreach-reply: Gmail reply -> Replied + follow-ups stopped",
+    workspace: "centravity",
+    endpoint: "/api/webhooks/outreach-reply",
+    expectStatus: 200,
+    payload: (): OutreachReplyPayload => ({
+      from_email: `Jordan Reyes <${DEMO_EMAIL}>`,
+      subject: "Re: pacing between statements",
+      snippet: "Hey Layne, Tuesday at 10am works. What do you need from me before the call?",
+      message_id: `sim-${Date.now().toString(36)}`,
+    }),
+    summarize: (body) => {
+      const deals = (body.deals as { from_stage: string; to_stage: string; suppressed_steps: number[] }[] | undefined) ?? [];
+      if (!deals.length) return `Classified as ${body.kind}; no prospect card uses that address yet (run the Cal.com scenario first).`;
+      const [deal] = deals;
+      const stopped = deal.suppressed_steps.length ? ` Step(s) ${deal.suppressed_steps.join(", ")} suppressed.` : "";
+      return `Classified as ${body.kind}: ${humanize(deal.from_stage)} -> ${humanize(deal.to_stage)}.${stopped}`;
+    },
   },
   {
     id: "partner-referral",

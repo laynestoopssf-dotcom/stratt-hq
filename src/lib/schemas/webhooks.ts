@@ -92,6 +92,30 @@ export const leadIngestSchema = z
   .union([z.object({ leads: z.array(leadSchema).min(1).max(MAX_LEADS_PER_CALL) }), leadSchema])
   .transform((body) => ("leads" in body ? body.leads : [body]));
 
+/** Make.com text that may arrive as "", null, a number, or an array of header values; long bodies are clipped, not rejected. */
+const clippedText = (max: number) =>
+  z.preprocess((value) => {
+    const raw = Array.isArray(value) ? value.filter((item) => typeof item === "string").join(", ") : typeof value === "number" ? String(value) : value;
+    if (typeof raw !== "string") return raw ?? undefined;
+    const trimmed = raw.trim();
+    return trimmed ? trimmed.slice(0, max) : undefined;
+  }, z.string().optional());
+
+/** centravity inbound Gmail message relayed by Make.com "Watch Emails": prospect replies, out-of-office, and bounces. */
+export const outreachReplySchema = z.object({
+  /** `"Marcus Vance <marcus@agency.com>"` or a bare address. */
+  from_email: z.string().trim().min(3).max(320),
+  subject: clippedText(500),
+  snippet: clippedText(2000),
+  text_body: clippedText(20_000),
+  thread_id: clippedText(200),
+  message_id: clippedText(200),
+  headers: z.preprocess(
+    (value) => (value && typeof value === "object" ? value : undefined),
+    z.looseObject({ auto_submitted: clippedText(200), x_autoreply: clippedText(200) }).optional(),
+  ),
+});
+
 export const CONTACT_CHANNELS = ["phone", "text", "email", "in_person", "social_dm"] as const;
 
 /**
@@ -122,5 +146,6 @@ export type StripeMerchPayload = z.input<typeof stripeMerchSchema>;
 export type CalBookingPayload = z.input<typeof calBookingSchema>;
 export type LeadPayload = z.input<typeof leadSchema>;
 export type Lead = z.output<typeof leadSchema>;
+export type OutreachReplyPayload = z.input<typeof outreachReplySchema>;
 export type PartnerIntakePayload = z.input<typeof partnerIntakeSchema>;
 export type BlueberryOptinPayload = z.input<typeof blueberryOptinSchema>;

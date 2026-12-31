@@ -38,7 +38,8 @@ class Query implements PromiseLike<{ data: unknown; error: null; count: number |
     return this;
   }
   eq(column: string, value: unknown) {
-    this.filters.push((row) => row[column] === value);
+    const [field, key] = column.split("->>");
+    this.filters.push((row) => (key ? (row[field] as Row | null)?.[key] : row[column]) === value);
     return this;
   }
   gt(column: string, value: number | string) {

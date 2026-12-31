@@ -19,7 +19,10 @@ export async function POST(request: Request) {
   try {
     const admin = createSupabaseAdminClient();
     const skill = await outreachSkill();
-    const { results, jobs } = await ingestLeads(admin, body.data.leads, body.data.origin);
+    const { origin, leads, allow_duplicate_email } = body.data;
+    // Apify imports keep the strict refresh-in-place dedupe; manual entry reports a duplicate instead of hiding it.
+    const duplicates = origin === "manual_ui" ? (allow_duplicate_email ? "allow" : "report") : "refresh";
+    const { results, jobs } = await ingestLeads(admin, leads, origin, duplicates);
     if (jobs.length) after(() => runDraftJobs(admin, skill, jobs));
     return NextResponse.json({ ok: true, received: results.length, results });
   } catch (err) {

@@ -1,4 +1,5 @@
 import "server-only";
+import { randomUUID } from "node:crypto";
 import { StrattError } from "@/lib/api/errors";
 import { buildOutreachDirective, findCentravityDeal, leadRef, outboundAgencyName, outreachEnv, writeOutreachRows } from "./outreach";
 import { CENTRAVITY_TRACK, isOutreachClosed } from "./sequence";
@@ -27,6 +28,8 @@ const IN_FLIGHT = ["researching", "drafting", "qc_review"];
 
 export type DraftJob = { lead: Lead; deal: Deal; taskId: string; eventKey: string };
 
+export type DuplicateLead = { deal_id: string; title: string; contact_name: string | null; stage: string };
+
 export type LeadOutcome = {
   email: string;
   deal_id: string;
@@ -34,18 +37,23 @@ export type LeadOutcome = {
   stage: string;
   task_id?: string;
   drafting: "queued" | `skipped:${string}`;
+  /** Manual entry only: an existing card already uses this exact email and nothing was written. */
+  deduped?: true;
+  existing?: DuplicateLead;
 };
+
+/**
+ * What to do when a lead's exact email (lowercased; Gmail `+tag` aliases stay distinct) is already on a card.
+ * `refresh` (Apify, lead-ingest webhook) updates that card; `report` (manual + New Lead) writes nothing and
+ * returns it; `allow` (manual override) inserts a separate test card.
+ */
+export type DuplicatePolicy = "refresh" | "report" | "allow";
 
 const compact = (fields: Record<string, string | undefined>) =>
   Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as Record<string, string>;
 
-/**
- * Creates the prospect at `enriched`, or refreshes metadata on an existing card without moving its stage.
- * The raw scraped fields plus `carrier_focus` / `lead_source` stay on the deal for internal filtering only;
- * outbound templates read carrier-stripped merge variables (outboundMergeVars).
- */
-export async function upsertLeadDeal(admin: Admin, lead: Lead, origin = "lead-ingest"): Promise<{ deal: Deal; created: boolean }> {
-  const signals = compact({
+const leadSignals = (lead: Lead) =>
+  compact({
     email: lead.contact_email,
     contact: lead.contact_name,
     title: lead.contact_title,
@@ -56,6 +64,43 @@ export async function upsertLeadDeal(admin: Admin, lead: Lead, origin = "lead-in
     lead_source: lead.source,
     carrier_focus: lead.carrier_focus,
   });
+
+/** Separate cards for one email carry `dup:<id>:<email>` refs so the `lead:<email>` unique ref stays with the original. */
+export const isDuplicateRef = (ref: string | null | undefined) => Boolean(ref?.startsWith("dup:"));
+
+export function duplicateSummary(deal: Deal): DuplicateLead {
+  const contact = asObject(deal.metadata).contact;
+  return { deal_id: deal.id, title: deal.entity_name, contact_name: typeof contact === "string" ? contact : null, stage: deal.stage };
+}
+
+/** Manual override: a fresh `enriched` card for an email another card already uses (inbox testing). */
+export async function insertDuplicateLeadDeal(admin: Admin, lead: Lead, duplicateOf: string, origin: string): Promise<Deal> {
+  const now = new Date().toISOString();
+  const { data, error } = await admin
+    .from("pipeline_deals")
+    .insert({
+      workspace_id: WORKSPACE,
+      track: CENTRAVITY_TRACK,
+      external_ref: `dup:${randomUUID().slice(0, 8)}:${lead.contact_email}`,
+      stage: "enriched",
+      entity_name: lead.agency_name,
+      value_cents: 0,
+      metadata: { ...leadSignals(lead), source: origin, duplicate_of: duplicateOf, last_ingested_at: now },
+      last_activity_at: now,
+    })
+    .select()
+    .single();
+  if (error) throw new StrattError("deal_insert_failed", error.message, 500);
+  return data;
+}
+
+/**
+ * Creates the prospect at `enriched`, or refreshes metadata on an existing card without moving its stage.
+ * The raw scraped fields plus `carrier_focus` / `lead_source` stay on the deal for internal filtering only;
+ * outbound templates read carrier-stripped merge variables (outboundMergeVars).
+ */
+export async function upsertLeadDeal(admin: Admin, lead: Lead, origin = "lead-ingest"): Promise<{ deal: Deal; created: boolean }> {
+  const signals = leadSignals(lead);
   const now = new Date().toISOString();
 
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -111,7 +156,7 @@ export async function planDraft(
   const { data: rows } = await admin.from("outreach_emails").select("status").eq("deal_id", deal.id);
   if (rows?.some((row) => row.status === "sent")) return { outcome: "skipped:already_contacted" };
 
-  const eventKey = `${leadRef(lead.contact_email)}:${OUTREACH_SKILL_ID}`;
+  const eventKey = `${isDuplicateRef(deal.external_ref) ? deal.external_ref : leadRef(lead.contact_email)}:${OUTREACH_SKILL_ID}`;
   const task = await queueTaskOnce(admin, {
     workspace_id: WORKSPACE,
     skill_name: OUTREACH_SKILL_ID,
@@ -169,11 +214,26 @@ export async function outreachSkill() {
 }
 
 /** Upserts every lead and plans its draft. The caller schedules `runDraftJobs(jobs)` in after(). */
-export async function ingestLeads(admin: Admin, leads: Lead[], origin = "lead-ingest") {
+export async function ingestLeads(admin: Admin, leads: Lead[], origin = "lead-ingest", duplicates: DuplicatePolicy = "refresh") {
   const results: LeadOutcome[] = [];
   const jobs: DraftJob[] = [];
   for (const lead of leads) {
-    const { deal, created } = await upsertLeadDeal(admin, lead, origin);
+    const existing = duplicates === "refresh" ? null : await findCentravityDeal(admin, { email: lead.contact_email });
+    if (existing && duplicates === "report") {
+      results.push({
+        email: lead.contact_email,
+        deal_id: existing.deal.id,
+        deal_created: false,
+        stage: existing.deal.stage,
+        drafting: "skipped:duplicate_email",
+        deduped: true,
+        existing: duplicateSummary(existing.deal),
+      });
+      continue;
+    }
+    const { deal, created } = existing
+      ? { deal: await insertDuplicateLeadDeal(admin, lead, existing.deal.id, origin), created: true }
+      : await upsertLeadDeal(admin, lead, origin);
     const { outcome, taskId, job } = await planDraft(admin, lead, deal);
     if (job) jobs.push(job);
     results.push({ email: lead.contact_email, deal_id: deal.id, deal_created: created, stage: deal.stage, task_id: taskId, drafting: outcome });

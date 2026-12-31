@@ -193,6 +193,9 @@ export async function prepareOutreachStep(admin: Admin, { taskId, stepNumber, dr
   if (isOutreachClosed(deal.stage)) {
     throw new StrattError("already_booked", `Prospect is at ${deal.stage}; cold outreach is closed.`, 409);
   }
+  if (asObject(deal.metadata).do_not_contact === true) {
+    throw new StrattError("do_not_contact", "Prospect replied asking not to be emailed again.", 409);
+  }
 
   const { data: rows, error: rowsError } = await admin
     .from("outreach_emails")

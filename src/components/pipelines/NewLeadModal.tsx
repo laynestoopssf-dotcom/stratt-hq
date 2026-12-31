@@ -1,17 +1,19 @@
 "use client";
 
 import { useState, type FormEvent, type ReactNode } from "react";
-import { Loader2, UserPlus } from "lucide-react";
+import { AlertTriangle, Loader2, UserPlus } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
-import { CARRIER_FOCUS_OPTIONS, type PipelineLeadsResult } from "@/lib/centravity/leads-shared";
+import { CARRIER_FOCUS_OPTIONS, type DuplicateLeadInfo, type PipelineLeadsResult } from "@/lib/centravity/leads-shared";
 import { callStratt, strattErrorTitle } from "@/lib/stratt/api";
+import { humanize } from "@/lib/workspaces";
 
 type NewLeadModalProps = {
   open: boolean;
   accent: string;
   onClose: () => void;
-  onCreated: (dealId: string) => void;
+  /** Closes the modal and opens the card's drawer: the new card, or the existing one from the duplicate callout. */
+  onOpenDeal: (dealId: string) => void;
 };
 
 const EMPTY = {
@@ -54,19 +56,32 @@ function Field({ label, required, children }: { label: string; required?: boolea
 }
 
 /** Manual Centravity prospect entry: the lead-ingest pipeline behind the owner session. */
-export function NewLeadModal({ open, accent, onClose, onCreated }: NewLeadModalProps) {
+export function NewLeadModal({ open, accent, onClose, onOpenDeal }: NewLeadModalProps) {
   const toast = useToast();
   const [form, setForm] = useState(EMPTY);
   const [autoDraft, setAutoDraft] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  const set = (key: keyof typeof EMPTY) => (value: string) => setForm((current) => ({ ...current, [key]: value }));
+  const [duplicate, setDuplicate] = useState<{ email: string; existing: DuplicateLeadInfo } | null>(null);
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
+  const set = (key: keyof typeof EMPTY) => (value: string) => {
+    if (key === "contact_email") setDuplicate(null);
+    setForm((current) => ({ ...current, [key]: value }));
+  };
+
+  function finish(dealId: string) {
+    setForm(EMPTY);
+    setAutoDraft(true);
+    setDuplicate(null);
+    onOpenDeal(dealId);
+  }
+
+  async function submit(event?: FormEvent, allowDuplicate = false) {
+    event?.preventDefault();
     setSaving(true);
     const result = await callStratt<PipelineLeadsResult>("/api/centravity/leads", {
       origin: "manual_ui",
+      allow_duplicate_email: allowDuplicate,
       leads: [
         {
           agency_name: form.agency_name.trim(),
@@ -89,14 +104,16 @@ export function NewLeadModal({ open, accent, onClose, onCreated }: NewLeadModalP
       return;
     }
     const [lead] = result.data.results;
+    if (lead.deduped && lead.existing) {
+      setDuplicate({ email: lead.email, existing: lead.existing });
+      return;
+    }
     toast({
       kind: "success",
-      title: lead.deal_created ? `${form.agency_name.trim()} added to Enriched` : `${form.agency_name.trim()} already in the pipeline`,
-      body: lead.deal_created ? draftingSummary(result.data.results) : `Metadata refreshed on the existing card (${lead.stage}).`,
+      title: `${form.agency_name.trim()} added to Enriched${allowDuplicate ? " (separate test card)" : ""}`,
+      body: draftingSummary(result.data.results),
     });
-    setForm(EMPTY);
-    setAutoDraft(true);
-    onCreated(lead.deal_id);
+    finish(lead.deal_id);
   }
 
   return (
@@ -160,6 +177,37 @@ export function NewLeadModal({ open, accent, onClose, onCreated }: NewLeadModalP
           <input type="checkbox" checked={autoDraft} onChange={(e) => setAutoDraft(e.target.checked)} disabled={saving} className="accent-signal-cyan" />
           Auto-draft 3-step sequence (Supervisor draft + QC Critic in the background)
         </label>
+        {duplicate && (
+          <div role="alert" className="rounded-md border border-signal-gold/40 bg-signal-gold/10 p-3 text-xs text-ink sm:col-span-2">
+            <p className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-signal-gold" />
+              <span>
+                An existing card already uses <span className="font-mono">{duplicate.email}</span> ({duplicate.existing.title} ·{" "}
+                {humanize(duplicate.existing.stage)}).
+                {duplicate.existing.contact_name && <span className="block text-ink-dim">Contact on that card: {duplicate.existing.contact_name}</span>}
+              </span>
+            </p>
+            <div className="mt-3 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => finish(duplicate.existing.deal_id)}
+                disabled={saving}
+                className="rounded-md border border-signal-gold/40 px-3 py-1.5 font-semibold text-signal-gold transition hover:bg-signal-gold/10 disabled:opacity-40"
+              >
+                Open Existing Card
+              </button>
+              <button
+                type="button"
+                onClick={() => void submit(undefined, true)}
+                disabled={saving}
+                className="flex items-center gap-1.5 rounded-md bg-signal-gold px-3 py-1.5 font-semibold text-obsidian transition hover:bg-signal-gold/90 disabled:opacity-40"
+              >
+                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Create Separate Test Card Anyway
+              </button>
+            </div>
+          </div>
+        )}
         <div className="flex justify-end gap-2 sm:col-span-2">
           <button type="button" onClick={onClose} disabled={saving} className="rounded-md border border-line px-3 py-2 text-xs text-ink-dim transition hover:text-ink">
             Cancel

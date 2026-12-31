@@ -22,6 +22,22 @@ const ACTION_TOASTS: Record<FollowupAction, string> = {
   resume: "Follow-ups rescheduled",
 };
 
+const INBOUND_LABELS: Record<string, string> = {
+  reply: "Prospect replied",
+  opt_out: "Opted out by reply",
+  bounce: "Email bounced",
+  auto_reply: "Auto-reply (sequence continues)",
+};
+
+/** metadata.last_inbound, written by the Make.com Gmail reply & bounce webhook. */
+function lastInbound(deal: Tables<"pipeline_deals">) {
+  const meta = deal.metadata && typeof deal.metadata === "object" && !Array.isArray(deal.metadata) ? deal.metadata : {};
+  const value = meta.last_inbound;
+  if (!value || typeof value !== "object" || Array.isArray(value) || typeof value.kind !== "string") return null;
+  const text = (key: string) => (typeof value[key] === "string" ? (value[key] as string) : "");
+  return { kind: value.kind, at: text("at"), subject: text("subject"), excerpt: text("excerpt") };
+}
+
 /** Pause / Cancel / Resume for auto-scheduled Steps 2 and 3. */
 function FollowupControls({ deal, steps }: { deal: Tables<"pipeline_deals">; steps: OutreachRow[] }) {
   const toast = useToast();
@@ -133,6 +149,7 @@ export function DealOutreachPanel({ deal }: { deal: Tables<"pipeline_deals"> }) 
   }, [tasks, steps, deal.id]);
 
   const email = metaText(deal, "email");
+  const inbound = lastInbound(deal);
   const closed = isOutreachClosed(deal.stage);
   const inFlight = Boolean(task && IN_FLIGHT.includes(task.status));
   const anySent = steps.some((row) => row.status === "sent");
@@ -191,6 +208,17 @@ export function DealOutreachPanel({ deal }: { deal: Tables<"pipeline_deals"> }) 
         <p className="text-[11px] text-ink-faint">
           Prospect is at {humanize(deal.stage)}; cold outreach is closed and unsent steps are suppressed.
         </p>
+      )}
+
+      {inbound && (
+        <div className="rounded-md border border-line bg-obsidian/60 p-2.5 text-[11px] text-ink-dim">
+          <p className="font-mono text-[10px] uppercase tracking-wider text-ink-faint">
+            {INBOUND_LABELS[inbound.kind] ?? humanize(inbound.kind)}
+            {inbound.at ? ` · ${new Date(inbound.at).toLocaleString()}` : ""}
+          </p>
+          {inbound.subject && <p className="mt-1 text-ink">{inbound.subject}</p>}
+          {inbound.excerpt && <p className="mt-0.5 line-clamp-3 whitespace-pre-line">{inbound.excerpt}</p>}
+        </div>
       )}
 
       {inFlight && (

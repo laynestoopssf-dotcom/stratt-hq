@@ -202,6 +202,7 @@ All bodies are Zod-validated (`src/lib/schemas/webhooks.ts`); malformed payloads
 | `stripe-merch` | `bearded_apparel` | `order_id`, `customer_name`, `amount_cents`, `items[]{sku, title, vendor_type: printify\|supliful, qty}` | Order card to `routed` (`stripe:<order_id>`), heals `order_routed_within_1h` if that check exists (removed while the vault is pre-launch), queues a self-care thank-you task in `qc_review` and runs the Critic after the response. Returns `printify_fulfillment[]` and `supliful_fulfillment[]` for Make.com. |
 | `lead-ingest` | `centravity` | one lead or `{leads: [...]}` (at most 10): `agency_name`, `contact_name`, `contact_email`, optional `website_url`, `city`, `state`, `pain_signal`, `source`, `auto_draft` (default true) | Prospect card (`lead:<email>`) at `enriched` without ever moving an existing card's stage, then auto-drafts the 3-step outreach. See section 15. |
 | `cal` | `centravity` | Normalized (`event`, `attendee_name`, `email`, `scheduled_at`, optional `agency_name`, `booking_uid`) **or** the native Cal.com body (`triggerEvent` + `payload`). Events: `BOOKING_CREATED\|BOOKING_RESCHEDULED\|BOOKING_NO_SHOW\|BOOKING_NO_SHOW_UPDATED\|BOOKING_CANCELLED` | Matches the prospect by email, then booking uid, and moves it to `demo_booked` or `demo_noshow` (never regresses `beta_50`/`full_mrr`). Suppresses unsent outreach on a booking, heals `demo_followup_within_24h`, and queues a pre-call brief or reschedule task once per event. See section 15. |
+| `outreach-reply` | `centravity` | Make.com Gmail "Watch Emails": `from_email` (`"Name <addr>"` or bare), optional `subject`, `snippet`, `text_body`, `thread_id`, `message_id`, `headers{auto_submitted, x_autoreply}` | Reply moves cold cards to `replied`; opt-out or bounce moves them to `closed_lost`. Each stops every unsent step. Out-of-office is logged only. See section 25. |
 | `partner-intake` | `stoops_spokane` | strictly `contact_name`, `contact_channel: phone\|text\|email\|in_person\|social_dm`, `partner_name`, `general_topic` | Air-gap scan first (`422` on any violation, see section 5), then a warm referral card at `partner_intake`, heals `partner_intake_reply_within_4h`. |
 | `blueberry-optin` | `little_blueberry` | `reader_label` or `first_name`, `book_slug` (kebab-case), `bonus_pack_id` | One flywheel card per book + pack (`optin:<book>:<pack>`) advanced to `parent_optin` with `optin_count`, heals `qr_optin_digest_daily`. |
 
@@ -1417,3 +1418,47 @@ The earlier Phase 3H copy still said "$75/month for 60 days", which implied payi
 Pacing: Step 1 stays conversational (Spokane floor story, casual mention of a small second round, first 60 days free, 15-minute demo). Step 2 keeps the "finding out on the 3rd is too late" angle and notes Round 2 spots get the first 60 days free on their live floor. Step 3 gives the full close.
 
 `BETA_OFFER_COPY` and `findOutdatedPricing()` now reject "$75/month for 60 days", "$75 a month for 60 days", and close variants, while still blocking $50 and passing "first 60 days free" plus "$75/month" / "$75 a month" as the lifetime lock-in. The live `brand-and-offer` wiki row was updated to match.
+
+## 25. Phase 3I: Duplicate-Lead Modal UX + Make.com Gmail Reply & Bounce Auto-Stopper
+
+### Round 2 offer copy check
+No changes needed. The Phase 3H correction is in every skill, the drafter and Critic rules, the validator, and the live `brand-and-offer` wiki row (verified against the database).
+
+### Duplicate leads on "+ New Lead"
+Emails are compared exactly after lowercasing. Gmail `+tag` aliases (`lpstoops83+test1@gmail.com` and `lpstoops83+test2@gmail.com`) are separate prospects, and nothing dedupes by website or email domain, so two agents on `statefarm.com` are never merged.
+
+`ingestLeads(admin, leads, origin, duplicates)` takes a `DuplicatePolicy`:
+- **`refresh`** (the default): the `lead-ingest` webhook and Apify imports. An existing card on that email gets its metadata refreshed, as before.
+- **`report`**: manual entry. Nothing is written; the result carries `deduped: true` plus `existing: {deal_id, title, contact_name, stage}`.
+- **`allow`**: manual entry with `allow_duplicate_email: true`. Inserts a fresh `enriched` card with `external_ref = dup:<8 hex>:<email>` and `metadata.duplicate_of`, so the original keeps the unique `lead:<email>` ref. Its draft task is keyed off that ref too, so it gets its own sequence.
+
+`POST /api/centravity/leads` accepts `allow_duplicate_email` (default `false`) and honors it only for `origin: "manual_ui"`. In `NewLeadModal`, a duplicate keeps the modal open and shows an amber callout: "An existing card already uses `{email}` ({title} · {stage})." It has two buttons:
+- **Open Existing Card** opens that card's drawer.
+- **Create Separate Test Card Anyway** re-submits with the flag and opens the new card's drawer.
+
+### `POST /api/webhooks/outreach-reply`
+This route uses `authorizeWebhook`: a timing-safe `x-stratt-webhook-secret` check, or the owner session for the simulator, the same as `cal` and `lead-ingest`. `classifyInbound` (`src/lib/centravity/inbound.ts`, pure) checks in this order:
+
+| Kind | Detected by | Effect on every card using that exact address |
+| --- | --- | --- |
+| `bounce` | Sender `mailer-daemon@` / `postmaster@`, or a subject like "Delivery Status Notification" / "Undeliverable" / "Address not found" | The failed recipient is parsed from the body (`Final-Recipient`, "wasn't delivered to ..."). Unsent steps are suppressed, the stage moves `enriched` / `sequence_active` to `closed_lost`, and the card gets `metadata.email_bounced` and `lost_reason: "bounced"`. |
+| `auto_reply` | `headers.auto_submitted` set and not `no`, `headers.x_autoreply` set, or an out-of-office / automatic-reply subject | Logged in `metadata.last_inbound` only. The address is live, so the sequence keeps running. |
+| `opt_out` | The prospect's own text (the quoted thread and our "reply no thanks" line removed) says no thanks / not interested / unsubscribe / remove me / stop emailing | Unsent steps are suppressed and the stage moves to `closed_lost`, unless the card is already `beta_50` / `full_mrr`. Sets `do_not_contact: true` and `lost_reason: "opted_out"`. `prepareOutreachStep` refuses any later send to a `do_not_contact` card. |
+| `reply` | Anything else | Unsent steps are suppressed with "Prospect replied", follow-ups are marked `cancelled`, a cold stage moves to `replied` (later stages are kept), and `replied_at` is set. |
+
+Every processed message sets `metadata.last_inbound` (`kind`, `at`, `subject`, a 280-character excerpt, and `thread_id` / `message_id`); the deal drawer shows it above the composer. The last 25 `message_id`s are kept per card, so Make.com retries return `action: "duplicate"`. Mail from an unknown address returns `200` with `deals: []` and `ignored: "no_matching_prospect"`, so ordinary inbox mail is never retried.
+
+**Make.com setup.** Use Gmail > Watch Emails on the outreach inbox (folder INBOX, criteria "All emails"), then HTTP > Make a request: `POST https://<domain>/api/webhooks/outreach-reply`, header `x-stratt-webhook-secret: <STRATT_WEBHOOK_SECRET>`, body built with JSON > Create JSON. Map:
+- `from_email`: Sender's name and email address.
+- `subject`, `snippet`, `text_body`: Text content.
+- `thread_id`, `message_id`.
+- `headers.auto_submitted` / `headers.x_autoreply`: from the module's Headers collection, when available.
+
+The simulator has a "Prospect Replies to Cold Outreach" scenario.
+
+### Tests
+`tests/phase3i.test.ts` covers:
+- `+tag` aliases kept distinct, no shared-domain dedupe, report vs. allow vs. strict refresh;
+- classification, including a quoted opt-out line that must not count as an opt-out;
+- bounce recipient parsing and Make.com payload normalization;
+- reply, out-of-office, bounce, and opt-out effects, `message_id` idempotency, and a reply stopping both an original and a separate test card.
