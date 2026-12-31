@@ -6,7 +6,7 @@ import { findAgencyLeads, leadFinderConfig } from "@/lib/centravity/lead-finder"
 import { leadFinderSearchSchema } from "@/lib/centravity/leads-shared";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
-/** Maps crawl (up to 180s) + website email pass (up to 90s). */
+/** The email waterfall in lead-finder.ts budgets itself to 270s. */
 export const maxDuration = 300;
 
 /** Setup state for the modal banner. Never returns the token itself. */

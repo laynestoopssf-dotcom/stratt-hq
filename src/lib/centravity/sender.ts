@@ -49,15 +49,21 @@ function latestCopy(task: Tables<"task_queue">, row: Tables<"outreach_emails">, 
 }
 
 /**
- * The hard Centravity wall (carrier and practice names in any header or body, and corporate carrier inboxes as
- * the recipient), as a 422 naming each violation.
+ * The hard Centravity wall over what we write (subject, text_body, the html_body built from it, and our sender
+ * headers), as a 422 naming each violation. The recipient address is not copy and is never scanned.
  */
-function assertCompliant(env: OutreachEnv, copy: { subject: string; body: string; to: string }, label = "") {
-  const { valid, violations } = validateCentravityOutboundCopy({ ...copy, from: env.from, replyTo: env.replyTo });
+function assertCompliant(env: OutreachEnv, copy: { subject: string; body: string }, label = "") {
+  const { valid, violations } = validateCentravityOutboundCopy({
+    subject: copy.subject,
+    text: copy.body,
+    html: toHtml(copy.body),
+    from: env.from,
+    replyTo: env.replyTo,
+  });
   if (!valid) {
     throw new StrattError(
       "compliance_blocked",
-      `Centravity compliance wall: ${violations.map((violation) => `${label}${violation}`).join("; ")}. Outbound email must never name a carrier or Stoops Insurance, or go to a corporate carrier inbox.`,
+      `Centravity compliance wall: ${violations.map((violation) => `${label}${violation}`).join("; ")}. Outbound copy must never name a carrier or Stoops Insurance.`,
       422,
     );
   }
@@ -145,7 +151,7 @@ async function deliverViaMake(env: OutreachEnv, message: Message) {
 
 /** The final gate: the exact subject/body about to leave the building is re-validated, then dispatched. */
 async function dispatch(env: OutreachEnv, transport: OutreachTransport, message: Message) {
-  assertCompliant(env, { subject: message.subject, body: message.text, to: message.to });
+  assertCompliant(env, { subject: message.subject, body: message.text });
   if (transport === "resend") return deliverViaResend(env, message);
   if (transport === "make_gmail") return deliverViaMake(env, message);
   return providerId.dryRun();
@@ -205,11 +211,11 @@ export async function prepareOutreachStep(admin: Admin, { taskId, stepNumber, dr
 
   const copy = latestCopy(task, row, step, env.calUrl);
   const text = withFooter(copy.body, env.postalAddress);
-  assertCompliant(env, { subject: copy.subject, body: text, to: row.to_email });
+  assertCompliant(env, { subject: copy.subject, body: text });
   if (step === 1) {
     // Step 1 promotes the later drafts to ready_to_send, so they must clear the wall now too.
     for (const later of rows.filter((candidate) => candidate.step_number > 1 && candidate.status === "draft")) {
-      assertCompliant(env, { subject: later.subject, body: later.body_text, to: later.to_email }, `step ${later.step_number} `);
+      assertCompliant(env, { subject: later.subject, body: later.body_text }, `step ${later.step_number} `);
     }
   }
   const banned = findForbiddenTerms(`${copy.subject}\n${text}`, (await getSkill(task.skill_name))?.forbidden_terms ?? []);

@@ -5,12 +5,10 @@ import { ExternalLink, KeyRound, Loader2, Search, Download } from "lucide-react"
 import { Badge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
-import { blockedRecipientDomain } from "@/lib/centravity/compliance";
 import {
   DEFAULT_CARRIER_TARGET,
   EMAIL_SOURCES,
   LEAD_FINDER_SIZES,
-  REJECTION_LABELS,
   manualLookupLinks,
   type EmailSource,
   type LeadCandidate,
@@ -36,19 +34,15 @@ const cellInput =
 
 const SOURCE_LABELS: Record<EmailSource, string> = {
   maps: "Maps",
-  website: "website",
+  site: "site scan",
+  website: "site crawl",
   search: "Google search",
   apollo: "Apollo",
   hunter: "Hunter",
 };
 
-const carrierInbox = (candidate: LeadCandidate) => Boolean(candidate.email && blockedRecipientDomain(candidate.email));
-
 const importable = (candidate: LeadCandidate) =>
-  !candidate.already_in_pipeline &&
-  Boolean(candidate.contact_name?.trim()) &&
-  EMAIL_PATTERN.test(candidate.email?.trim() ?? "") &&
-  !carrierInbox(candidate);
+  !candidate.already_in_pipeline && Boolean(candidate.contact_name?.trim()) && EMAIL_PATTERN.test(candidate.email?.trim() ?? "");
 
 const lookupLink = "rounded border border-line px-1.5 py-0.5 text-[9px] font-semibold text-ink-dim transition hover:border-signal-cyan/50 hover:text-signal-cyan";
 
@@ -136,9 +130,7 @@ export function LeadFinderModal({ open, accent, onClose, onImported }: LeadFinde
     toast({
       kind: "success",
       title: `${stats.found} agencies found`,
-      body: `${stats.with_email} with emails${sources ? ` (${sources})` : ""} · ${stats.already_in_pipeline} already in the pipeline${
-        stats.carrier_inboxes_stripped ? ` · ${stats.carrier_inboxes_stripped} @statefarm.com inbox(es) discarded` : ""
-      }.`,
+      body: `${stats.with_email} with emails${sources ? ` (${sources})` : ""} · ${stats.already_in_pipeline} already in the pipeline.`,
     });
   }
 
@@ -177,7 +169,7 @@ export function LeadFinderModal({ open, accent, onClose, onImported }: LeadFinde
       toast({ kind: "error", title: strattErrorTitle(response.code, "Import failed"), body: response.message });
       return;
     }
-    const byEmail = new Map(response.data.results.flatMap((lead) => (lead.deal_id ? [[lead.email, lead.deal_id] as const] : [])));
+    const byEmail = new Map(response.data.results.map((lead) => [lead.email, lead.deal_id]));
     setCandidates((current) =>
       current.map((candidate) => {
         const dealId = candidate.email ? byEmail.get(candidate.email.trim().toLowerCase()) : undefined;
@@ -186,20 +178,12 @@ export function LeadFinderModal({ open, accent, onClose, onImported }: LeadFinde
     );
     setSelected(new Set());
     const created = response.data.results.filter((lead) => lead.deal_created);
-    const rejected = response.data.results.filter((lead) => lead.drafting.startsWith("rejected:"));
-    const matched = response.data.received - created.length - rejected.length;
     toast({
-      kind: rejected.length && !created.length ? "error" : "success",
+      kind: "success",
       title: `${created.length} lead(s) imported to Enriched`,
-      body: [
-        matched ? `${matched} matched existing cards.` : "",
-        rejected.length ? `${rejected.length} rejected: ${REJECTION_LABELS[rejected[0].drafting] ?? rejected[0].drafting}.` : "",
-        autoDraft ? draftingSummary(response.data.results) : "Auto-draft off.",
-      ]
-        .filter(Boolean)
-        .join(" "),
+      body: `${response.data.received - created.length} matched existing cards. ${autoDraft ? draftingSummary(response.data.results) : "Auto-draft off."}`,
     });
-    onImported(created.flatMap((lead) => (lead.deal_id ? [lead.deal_id] : [])));
+    onImported(created.map((lead) => lead.deal_id));
   }
 
   const footer = result ? (
@@ -237,10 +221,10 @@ export function LeadFinderModal({ open, accent, onClose, onImported }: LeadFinde
       }
       subtitle={
         <>
-          Email waterfall: Google Maps → agent&apos;s own website → Google search
+          Email waterfall: Google Maps → free site scan → site crawl → Google search
           {config?.hunter ? " → Hunter" : ""}
-          {config?.apollo ? " → Apollo" : ""}. Corporate @statefarm.com inboxes are discarded. The carrier target only shapes the search and the
-          internal carrier_focus tag; it never reaches outbound copy.
+          {config?.apollo ? " → Apollo" : ""}. Agent carrier inboxes (e.g. @statefarm.com) are valid recipients. The carrier target only shapes the
+          search and the internal carrier_focus tag; it never reaches outbound copy.
         </>
       }
       footer={footer}
@@ -377,15 +361,11 @@ export function LeadFinderModal({ open, accent, onClose, onImported }: LeadFinde
                         placeholder="Add email"
                         maxLength={254}
                         aria-label={`Email for ${candidate.agency_name}`}
-                        className={`${cellInput} ${
-                          candidate.email && (!EMAIL_PATTERN.test(candidate.email.trim()) || carrierInbox(candidate)) ? "text-signal-crimson" : ""
-                        }`}
+                        className={`${cellInput} ${candidate.email && !EMAIL_PATTERN.test(candidate.email.trim()) ? "text-signal-crimson" : ""}`}
                       />
-                      {carrierInbox(candidate) ? (
-                        <span className="px-1.5 font-mono text-[9px] uppercase text-signal-crimson">@statefarm.com inbox blocked</span>
-                      ) : candidate.email_source && candidate.email ? (
+                      {candidate.email_source && candidate.email && (
                         <span className="px-1.5 font-mono text-[9px] uppercase text-signal-emerald">found · {SOURCE_LABELS[candidate.email_source]}</span>
-                      ) : null}
+                      )}
                       {!candidate.email?.trim() && !candidate.already_in_pipeline && <LookupLinks candidate={candidate} />}
                     </td>
                     <td className="whitespace-nowrap px-2 py-1.5 text-ink-dim">{[candidate.city, candidate.state].filter(Boolean).join(", ") || "-"}</td>

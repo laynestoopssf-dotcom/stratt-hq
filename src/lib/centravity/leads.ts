@@ -1,6 +1,5 @@
 import "server-only";
 import { StrattError } from "@/lib/api/errors";
-import { blockedRecipientDomain } from "./compliance";
 import { buildOutreachDirective, findCentravityDeal, leadRef, outboundAgencyName, outreachEnv, writeOutreachRows } from "./outreach";
 import { CENTRAVITY_TRACK, isOutreachClosed } from "./sequence";
 import { isGeminiConfigured } from "@/lib/gemini/client";
@@ -30,12 +29,11 @@ export type DraftJob = { lead: Lead; deal: Deal; taskId: string; eventKey: strin
 
 export type LeadOutcome = {
   email: string;
-  /** Null when the lead was rejected before a card was created. */
-  deal_id: string | null;
+  deal_id: string;
   deal_created: boolean;
-  stage: string | null;
+  stage: string;
   task_id?: string;
-  drafting: "queued" | `skipped:${string}` | `rejected:${string}`;
+  drafting: "queued" | `skipped:${string}`;
 };
 
 const compact = (fields: Record<string, string | undefined>) =>
@@ -107,7 +105,6 @@ export async function planDraft(
   { manual = false }: { manual?: boolean } = {},
 ): Promise<{ outcome: LeadOutcome["drafting"]; taskId?: string; job?: DraftJob }> {
   if (!lead.auto_draft) return { outcome: "skipped:auto_draft_off" };
-  if (blockedRecipientDomain(lead.contact_email)) return { outcome: "skipped:carrier_inbox" };
   if (manual ? isOutreachClosed(deal.stage) : deal.stage !== "enriched") return { outcome: `skipped:stage_${deal.stage}` };
   if (!isGeminiConfigured()) return { outcome: "skipped:gemini_not_configured" };
 
@@ -176,10 +173,6 @@ export async function ingestLeads(admin: Admin, leads: Lead[], origin = "lead-in
   const results: LeadOutcome[] = [];
   const jobs: DraftJob[] = [];
   for (const lead of leads) {
-    if (blockedRecipientDomain(lead.contact_email)) {
-      results.push({ email: lead.contact_email, deal_id: null, deal_created: false, stage: null, drafting: "rejected:carrier_inbox" });
-      continue;
-    }
     const { deal, created } = await upsertLeadDeal(admin, lead, origin);
     const { outcome, taskId, job } = await planDraft(admin, lead, deal);
     if (job) jobs.push(job);

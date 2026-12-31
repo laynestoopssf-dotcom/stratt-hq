@@ -8,7 +8,13 @@ import { recordAgentRun } from "./ledger";
 import { getSkill, type Skill } from "@/lib/skills/loader";
 import { loadBrandWikiContext } from "@/lib/wikis/server";
 import { REEL_SKILL_ID, reelPreflight } from "@/lib/heygen/reel";
-import { CENTRAVITY_CRITIC_RULES, isCentravityOutboundSkill, outdatedPricingInDraft, validateCentravityDraft } from "@/lib/centravity/compliance";
+import {
+  CENTRAVITY_CRITIC_RULES,
+  copyPayload,
+  isCentravityOutboundSkill,
+  outdatedPricingInDraft,
+  validateCentravityDraft,
+} from "@/lib/centravity/compliance";
 import type { Database, Json, Tables } from "@/types/database";
 import type { CriticResult } from "./types";
 
@@ -73,7 +79,7 @@ function deterministicChecks(
   skill: Skill | undefined,
 ): string[] {
   const violations: string[] = [];
-  const { keys, strings } = collectText(task.draft_payload);
+  const { keys, strings } = collectText(task.workspace_id === "centravity" ? copyPayload(task.draft_payload) : task.draft_payload);
   const corpus = [task.title, ...strings].join("\n");
 
   for (const term of findForbiddenTerms(corpus, skill?.forbidden_terms ?? [])) {
@@ -194,7 +200,7 @@ Set passed=false if any violation exists. Score 0..1, where 0.85+ means ready fo
 
   const prompt = `Mission title: ${task.title}
 Draft payload (JSON):
-${JSON.stringify(task.draft_payload, null, 2)}
+${JSON.stringify(workspace.id === "centravity" ? copyPayload(task.draft_payload) : task.draft_payload, null, 2)}
 
 Automated pre-flight findings (already confirmed violations): ${preflight.length ? JSON.stringify(preflight) : "none"}`;
 

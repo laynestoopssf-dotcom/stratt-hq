@@ -1301,15 +1301,7 @@ State Farm Maps listings point to statefarm.com microsites that hide the agent's
 5. Each candidate's `email_source` is one of `maps`, `website`, `search`, `apollo`, or `hunter`. `stats.by_source` and `stats.carrier_inboxes_stripped` drive the search toast.
 
 ### Corporate carrier inbox guardrail
-`BLOCKED_RECIPIENT_DOMAINS = ["statefarm.com"]` covers the domain and every subdomain (`blockedRecipientDomain`, `recipientViolation`). These inboxes are blocked at every layer:
-- **Scraper:** `cleanEmails` discards @statefarm.com addresses at every step and counts them, so the lead stays blank.
-- **Ingest:** `ingestLeads` returns `rejected:carrier_inbox` with `deal_id: null` and creates no card. `planDraft` returns `skipped:carrier_inbox`, and `writeOutreachRows` throws 422 `carrier_inbox_blocked`.
-- **Routes and UI:**
-  - `/api/centravity/recipient` returns 422.
-  - New Lead, the drawer's To: input, and the composer's To: field all reject the address client-side.
-  - The composer shows a crimson alert, and the Lead Finder marks the row as blocked and won't select it.
-- **Send path:** `validateCentravityOutboundCopy` now takes `to`, so the step check, the queue, and the final dispatch in `sender.ts` all refuse the address.
-- **Database** (Migration 014): `centravity_blocked_recipient(text)` plus the rewritten `enforce_centravity_outreach_wall()`. The trigger now also fires on `to_email` updates and rejects blocked recipients on insert and on any unsent update.
+Removed in Phase 3G (section 23): agents' @statefarm.com inboxes are valid recipients. Migration 015 reverts the Migration 014 trigger change and drops `centravity_blocked_recipient`.
 
 ### Manual lookup (Lead Finder preview)
 Rows whose email is still blank show 1-click **LinkedIn**, **Google**, and **Facebook** links next to the email input (or **FB page** when a page was found). They open in a new tab and search for `"{contact}" "{city}" insurance email`.
@@ -1317,3 +1309,53 @@ Rows whose email is still blank show 1-click **LinkedIn**, **Google**, and **Fac
 ### Env (server-only)
 - `APIFY_API_TOKEN`: required.
 - Optional: `APIFY_ACTOR_ID`, `APIFY_CONTACT_ACTOR_ID`, `APIFY_SEARCH_ACTOR_ID` (set any of these to `none` to skip that step), `HUNTER_API_KEY`, and `APOLLO_API_KEY` (the last two consume paid credits).
+
+## 23. Phase 3G: Carrier Inbox Recipients Allowed (Copy-Only Wall) + Apify HTTP 400 Fix
+
+### The wall governs copy, not recipients
+Many agents use their carrier inbox (e.g. `first.last.abcd@statefarm.com`) as their primary address, and sending to it is allowed. The Phase 3F recipient block is gone from `compliance.ts`, the lead finder, ingest, drafting, the recipient route, the composer, the drawer, New Lead, and the database.
+
+The copy wall is unchanged and still has three layers:
+- **Validator:** `validateCentravityOutboundCopy({ subject, text, html, from, replyTo })` scans the subject, `text_body`, and the `html_body` built from it (the exact Make.com packet bodies), plus our own sender headers. There is no recipient field, so `statefarm` inside a recipient address can never trip it.
+- **Database triggers** (Migration 015): the outreach trigger is back to the Migration 013 subject + `body_text` check (`outreach_emails` has no html column; html is derived from the text at send).
+- **QC Critic:** carrier-name rules, `outboundAgencyName` stripping, and the $75/month Beta 2.0 pricing check all still apply.
+
+**Routing fields:** task payloads carry `deal_id`, `to_email`, and `event_key` (`lead:<email>:cold_demo_outreach`). These route the email and are not copy, so `ROUTING_FIELDS` excludes them from:
+- `validateCentravityDraft`, `outdatedPricingInDraft`, and the Critic's playbook forbidden-term scan (both playbooks forbid `statefarm`);
+- the payload the LLM Critic sees (`copyPayload`);
+- the `enforce_centravity_task_wall` trigger (Migration 015).
+
+Without this, an @statefarm.com recipient would have blocked approval even with clean copy.
+
+**Verified live:**
+- A clean `ready_to_send` row to `marcus.vance.abcd@statefarm.com` and a clean `awaiting_layne` task carrying that recipient were both accepted.
+- "State Farm" in a subject or `email_1_body` was still rejected (23514).
+- All probes were deleted.
+
+### Apify HTTP 400: root cause
+Both enrichment actors returned `max-total-charge-usd-below-minimum`: "Maximum cost per run is less than the allowed minimum of $0.50". All three actors are pay-per-event, and without an explicit cap Apify derives one from `maxItems`, which fell below the floor.
+- **Cost caps:** `runActor` now sends `maxTotalChargeUsd` ($1 for Maps, $0.50 for each enrichment step). That's a ceiling; the observed spend is cents.
+- **Error detail:** non-2xx warnings now include Apify's `error.type: error.message`. Run-sync `TIMED-OUT` failures map to `apify_timeout`.
+- **Contact actor payload:** `startUrls: [{ url }]`, `maxRequestsPerStartUrl: 5`, `maxDepth: 1`, `maxRequests: urls × 5`, `sameDomain`, `mergeContacts`, and `proxyConfig: { useApifyProxy: true }` (required by the live schema). `scrapeSocialMediaProfiles` stays off ($0.10 per profile); Facebook links still come back in `facebooks`.
+- **Search actor payload:** `queries` is a newline-joined string, plus `maxPagesPerQuery: 1`, `countryCode: "us"`, `languageCode: "en"`, and `mobileResults: false`. `resultsPerPage` is not in the live schema, so it isn't sent.
+- **Step timeouts:** search 90 s and crawl 60 s, both inside the 270 s budget.
+
+### Waterfall changes (`lead-finder.ts`)
+1. **Maps**, as before.
+2. **Free site scan (new, $0):** a direct `fetch` of each listing website, plus `/contact` while still on a live vanity domain.
+   - 4 s per page, redirects followed manually with each hop checked as a public http(s) host (no IP literals or internal names), and a 1 MB read cap.
+   - Extracts `mailto:` links, visible and attribute emails (including entity-encoded `@`), JSON-LD, and Facebook page links. Other `<script>` bodies are skipped, because bundled libraries carry vendor addresses.
+   - `vanity_domain` (replacing `custom_domain`) is recorded from the listing **before** redirects. A vanity domain that 301s to a carrier microsite is marked so step A skips it, but step B still searches `"@<vanity>"`.
+3. **Step A crawl:** only live (non-redirecting) vanity domains still missing an email.
+4. **Step B search:** `"{contact}" "{city}" ("@statefarm.com" OR "@{vanity}" OR "@gmail.com" OR "email")`.
+   - The carrier domain comes from `carrier_focus`; the vanity term is dropped when there is none, and there is no `-site:` exclusion.
+   - Lines stay under 32 words.
+   - Carrier result pages are now parsed.
+5. **Email choice:**
+   - Agent carrier inboxes are kept.
+   - Role mailboxes on carrier domains are dropped (`claims@`, `support@`, `privacy@`, `press@`, `help@`, `info@`, `webmaster@`, and similar).
+   - `pickEmail` ranks an address naming the agent first, then the vanity domain, a carrier inbox, then a personal provider (Gmail, Yahoo, Outlook, ...). Any other domain is rejected, except from Apollo's person match.
+   - Search snippets still require a name match or the vanity domain.
+6. **Sources:** `email_source` adds `site` (free scan) next to `website` (Apify crawl). `stats.carrier_inboxes_stripped` is gone.
+
+**Live smoke (Boise, 1 lead):** probes returned HTTP 201 for both enrichment actors. The end-to-end `findAgencyLeads` run finished in 83 s with zero warnings, across Maps, the site scan (Facebook page found), the crawl, and the search. That agent publishes no email anywhere, which is what the manual lookup links are for. An earlier run caught the vendor-email problem: an embedded keen.io library header was returning `team@keen.io`, which led to the script skip and the domain ranking.

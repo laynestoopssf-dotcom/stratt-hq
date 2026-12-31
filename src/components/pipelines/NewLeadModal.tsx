@@ -4,8 +4,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { Loader2, UserPlus } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
-import { recipientViolation } from "@/lib/centravity/compliance";
-import { CARRIER_FOCUS_OPTIONS, REJECTION_LABELS, type PipelineLeadsResult } from "@/lib/centravity/leads-shared";
+import { CARRIER_FOCUS_OPTIONS, type PipelineLeadsResult } from "@/lib/centravity/leads-shared";
 import { callStratt, strattErrorTitle } from "@/lib/stratt/api";
 
 type NewLeadModalProps = {
@@ -65,11 +64,6 @@ export function NewLeadModal({ open, accent, onClose, onCreated }: NewLeadModalP
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const blocked = recipientViolation(form.contact_email);
-    if (blocked) {
-      toast({ kind: "error", title: "Corporate carrier inbox blocked", body: `${blocked}. Use the agent's own inbox.` });
-      return;
-    }
     setSaving(true);
     const result = await callStratt<PipelineLeadsResult>("/api/centravity/leads", {
       origin: "manual_ui",
@@ -95,10 +89,6 @@ export function NewLeadModal({ open, accent, onClose, onCreated }: NewLeadModalP
       return;
     }
     const [lead] = result.data.results;
-    if (!lead.deal_id) {
-      toast({ kind: "error", title: "Lead rejected", body: REJECTION_LABELS[lead.drafting] ?? lead.drafting });
-      return;
-    }
     toast({
       kind: "success",
       title: lead.deal_created ? `${form.agency_name.trim()} added to Enriched` : `${form.agency_name.trim()} already in the pipeline`,

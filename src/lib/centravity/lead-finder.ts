@@ -1,6 +1,5 @@
 import "server-only";
 import { StrattError } from "@/lib/api/errors";
-import { blockedRecipientDomain } from "./compliance";
 import {
   EMAIL_SOURCES,
   carrierFocusFor,
@@ -16,12 +15,14 @@ import { asObject } from "@/lib/webhooks/effects";
 /**
  * In-app Apify agency lead finder with a multi-layer email waterfall:
  *   Maps   - compass/crawler-google-places (+ its website contact add-on)
- *   Step A - website contact actor on non-carrier vanity domains only (carrier agent microsites hide mailto:
- *            behind contact forms), also collecting linked Facebook pages
- *   Step B - one Google Search query per still-missing lead, emails parsed from result snippets
+ *   Site   - free direct fetch of each listing website (+ /contact on a live vanity domain): mailto / visible
+ *            emails, Facebook pages, and whether a vanity domain redirects to a carrier microsite
+ *   Step A - website contact actor on vanity domains that still serve their own site
+ *   Step B - one Google Search query per still-missing lead, emails parsed from result titles/snippets
  *   Step C - optional Hunter Email Finder (vanity domain) / Apollo People Match, only when their keys are set
- * Corporate carrier inboxes (@statefarm.com) are discarded at every step. The carrier target is used only as
- * the Maps search string and the internal carrier_focus tag.
+ * An agent's own carrier inbox (first.last.abcd@statefarm.com) is a valid recipient; generic corporate mailboxes
+ * (claims@, support@, ...) are not. The carrier target is used only as the Maps search string, the internal
+ * carrier_focus tag, and the carrier email domain searched in step B.
  */
 
 type Admin = ReturnType<typeof createSupabaseAdminClient>;
@@ -34,13 +35,44 @@ const DEFAULT_SEARCH_ACTOR = "apify/google-search-scraper";
 /** Route maxDuration is 300s; later steps are skipped (with a warning) once the budget runs low. */
 const BUDGET_MS = 270_000;
 const MAPS_TIMEOUT_S = 140;
-const STEP_TIMEOUT_S = 50;
+const CRAWL_TIMEOUT_S = 60;
+/** Google SERP runs regularly need 50-80s (proxy retries); a shorter run-sync timeout fails the whole batch. */
+const SEARCH_TIMEOUT_S = 90;
+/**
+ * Explicit per-run cost ceilings. All three actors are pay-per-event, and Apify rejects a run whose cap (explicit
+ * or derived from maxItems) is under its $0.50 minimum with HTTP 400. Actual spend is a few cents per search.
+ */
+const MAPS_MAX_CHARGE_USD = 1;
+const STEP_MAX_CHARGE_USD = 0.5;
+const CONTACT_PAGES_PER_SITE = 5;
 const MAX_SEARCH_QUERIES = 10;
+const MAX_QUERY_WORDS = 32;
 const MAX_PAID_LOOKUPS = 10;
 const PAID_LOOKUP_TIMEOUT_MS = 10_000;
+const SITE_FETCH_TIMEOUT_MS = 4_000;
+const SITE_FETCH_CONCURRENCY = 6;
+const SITE_MAX_REDIRECTS = 5;
+const SITE_MAX_BYTES = 1_000_000;
+const SITE_USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 
 /** Carrier agent-microsite hosts: listing websites here are not the agent's own domain. */
 const CARRIER_SITE_DOMAINS = ["statefarm.com", "allstate.com", "farmers.com", "amfam.com", "nationwide.com", "libertymutual.com"];
+/** Carrier email domain searched in step B, by carrier_focus. */
+const CARRIER_EMAIL_DOMAINS: Record<string, string> = { state_farm: "statefarm.com" };
+const FREE_MAIL_DOMAINS = [
+  "gmail.com",
+  "yahoo.com",
+  "outlook.com",
+  "hotmail.com",
+  "live.com",
+  "msn.com",
+  "aol.com",
+  "icloud.com",
+  "me.com",
+  "comcast.net",
+  "protonmail.com",
+  "proton.me",
+];
 const SOCIAL_DOMAINS = ["facebook.com", "fb.com", "instagram.com", "linkedin.com", "yelp.com", "google.com", "business.site", "linktr.ee"];
 const JUNK_EMAIL_DOMAINS = [
   "sentry.io",
@@ -55,6 +87,10 @@ const JUNK_EMAIL_DOMAINS = [
   "godaddy.com",
   "sentry-next.wixpress.com",
 ];
+/** Corporate role mailboxes on a carrier domain: never an agent's own inbox. */
+const GENERIC_CARRIER_MAILBOX =
+  /^(claims?|support|privacy|press|media|news(room)?|help|info|webmaster|postmaster|abuse|security|legal|compliance|careers|jobs|recruiting|hr|marketing|feedback|contact(us)?|customer[._-]?(care|service)|service|admin)$/i;
+const FACEBOOK_NON_PAGE = /^\/(sharer|share\.php|plugins|dialog|tr|login|policies|privacy|help|legal|watch|hashtag|events)\b/i;
 
 const optionalActor = (value: string | undefined, fallback: string) => {
   const trimmed = value?.trim();
@@ -85,9 +121,20 @@ export function leadFinderConfig(): LeadFinderConfig {
   };
 }
 
+/** Apify's JSON `error.message` (+ type) for a failed call, trimmed and stripped of anything token-like. */
+async function apifyErrorDetail(response: Response, token: string) {
+  const body = asRecord(await response.json().catch(() => null));
+  const error = asRecord(body.error);
+  const message = [str(error.type), str(error.message)].filter(Boolean).join(": ");
+  return message ? `: ${message.split(token).join("<token>").slice(0, 240)}` : "";
+}
+
+type RunOptions = { timeoutS: number; maxItems: number; maxChargeUsd: number };
+
 /** Runs an actor synchronously and returns its dataset items. The token travels in a header, never the URL. */
-async function runActor(token: string, actorId: string, input: Item, { timeoutS, maxItems }: { timeoutS: number; maxItems: number }) {
-  const url = `${APIFY_API}/acts/${encodeURIComponent(actorId.replace("/", "~"))}/run-sync-get-dataset-items?timeout=${timeoutS}&maxItems=${maxItems}&clean=true`;
+async function runActor(token: string, actorId: string, input: Item, { timeoutS, maxItems, maxChargeUsd }: RunOptions) {
+  const params = new URLSearchParams({ timeout: String(timeoutS), maxItems: String(maxItems), maxTotalChargeUsd: String(maxChargeUsd), clean: "true" });
+  const url = `${APIFY_API}/acts/${encodeURIComponent(actorId.replace("/", "~"))}/run-sync-get-dataset-items?${params}`;
   let response: Response;
   try {
     response = await fetch(url, {
@@ -101,12 +148,17 @@ async function runActor(token: string, actorId: string, input: Item, { timeoutS,
     const timedOut = err instanceof Error && err.name === "TimeoutError";
     throw new StrattError(timedOut ? "apify_timeout" : "apify_unreachable", timedOut ? `Apify ${actorId} did not finish within ${timeoutS}s.` : "Apify could not be reached.", timedOut ? 504 : 502);
   }
-  if (response.status === 401 || response.status === 403) {
-    throw new StrattError("apify_auth_failed", "Apify rejected APIFY_API_TOKEN. Check the token in .env.local / Vercel.", 502);
+  if (!response.ok) {
+    const detail = await apifyErrorDetail(response, token);
+    if (response.status === 401 || response.status === 403) {
+      throw new StrattError("apify_auth_failed", `Apify rejected APIFY_API_TOKEN (HTTP ${response.status}${detail}). Check the token in .env.local / Vercel.`, 502);
+    }
+    if (response.status === 402) throw new StrattError("apify_billing", `Apify reports insufficient credit (HTTP 402${detail}).`, 502);
+    if (response.status === 408 || detail.includes("TIMED-OUT")) {
+      throw new StrattError("apify_timeout", `Apify ${actorId} did not finish within ${timeoutS}s (HTTP ${response.status}${detail}); try fewer leads.`, 504);
+    }
+    throw new StrattError("apify_failed", `Apify ${actorId} failed (HTTP ${response.status}${detail}).`, 502);
   }
-  if (response.status === 402) throw new StrattError("apify_billing", "Apify reports insufficient credit for this actor run.", 502);
-  if (response.status === 408) throw new StrattError("apify_timeout", `Apify ${actorId} timed out; try fewer leads.`, 504);
-  if (!response.ok) throw new StrattError("apify_failed", `Apify ${actorId} failed (HTTP ${response.status}).`, 502);
   const items: unknown = await response.json().catch(() => []);
   return Array.isArray(items) ? (items.filter((item) => item && typeof item === "object") as Item[]) : [];
 }
@@ -122,12 +174,24 @@ const hostOf = (url: string | null | undefined) => {
 };
 const onDomain = (host: string | null, domains: string[]) => Boolean(host && domains.some((domain) => host === domain || host.endsWith(`.${domain}`)));
 
+function asRecord(value: unknown): Item {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Item) : {};
+}
+
 export const isCarrierSite = (url: string | null | undefined) => onDomain(hostOf(url), CARRIER_SITE_DOMAINS);
 export const isCustomDomain = (url: string | null | undefined) => {
   const host = hostOf(url);
   return Boolean(host) && !onDomain(host, CARRIER_SITE_DOMAINS) && !onDomain(host, SOCIAL_DOMAINS);
 };
-const isFacebookUrl = (url: string | null | undefined) => onDomain(hostOf(url), ["facebook.com", "fb.com"]);
+const CARRIER_FACEBOOK_HANDLES = new Set(CARRIER_SITE_DOMAINS.map((domain) => domain.split(".")[0]));
+
+/** A Facebook business page link (not a share widget, tracking pixel, or the carrier's corporate page). */
+export function isFacebookPage(url: string | null | undefined) {
+  if (!onDomain(hostOf(url), ["facebook.com", "fb.com"])) return false;
+  const path = new URL(url!).pathname;
+  const handle = path.split("/")[1]?.toLowerCase() ?? "";
+  return path.length > 1 && !FACEBOOK_NON_PAGE.test(path) && !CARRIER_FACEBOOK_HANDLES.has(handle);
+}
 
 const EMAIL = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
 const EMAIL_IN_TEXT = /[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/gi;
@@ -135,39 +199,54 @@ const EMAIL_IN_TEXT = /[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/gi;
 function isJunkEmail(email: string) {
   const [local, domain = ""] = email.split("@");
   return (
-    /\.(png|jpe?g|gif|webp|svg)$/i.test(email) ||
+    /\.(png|jpe?g|gif|webp|svg|css|js)$/i.test(email) ||
     /^(noreply|no-reply|donotreply|do-not-reply)$/i.test(local) ||
-    JUNK_EMAIL_DOMAINS.some((junk) => domain === junk || domain.endsWith(`.${junk}`))
+    JUNK_EMAIL_DOMAINS.some((junk) => domain === junk || domain.endsWith(`.${junk}`)) ||
+    (onDomain(domain, CARRIER_SITE_DOMAINS) && GENERIC_CARRIER_MAILBOX.test(local))
   );
 }
 
-/** Valid outreach emails, with corporate carrier inboxes counted separately (they are never used). */
+const isCarrierEmail = (email: string) => onDomain(email.split("@")[1] ?? null, CARRIER_SITE_DOMAINS);
+
+/** Usable outreach emails, deduped and lowercased: agent carrier inboxes included, role/junk mailboxes dropped. */
 export function cleanEmails(emails: string[]) {
-  const unique = [...new Set(emails.map((email) => email.trim().toLowerCase().replace(/[.,;:)]+$/, "")))].filter((email) => EMAIL.test(email) && !isJunkEmail(email));
-  const carrier = unique.filter((email) => blockedRecipientDomain(email));
-  return { valid: unique.filter((email) => !blockedRecipientDomain(email)), carrier };
+  return [...new Set(emails.map((email) => email.trim().toLowerCase().replace(/[.,;:)]+$/, "")))].filter((email) => EMAIL.test(email) && !isJunkEmail(email));
 }
 
 export const emailsInText = (text: string) => text.match(EMAIL_IN_TEXT) ?? [];
 
-/** The best outreach email: valid, not junk or a carrier inbox, preferring one that names the contact. */
-export function pickEmail(emails: string[], contactName: string | null) {
-  const { valid } = cleanEmails(emails);
-  const parts = (contactName ?? "").toLowerCase().split(/\s+/).filter((part) => part.length > 2);
-  return valid.find((email) => parts.some((part) => email.split("@")[0].includes(part))) ?? valid[0] ?? null;
+const nameParts = (contactName: string | null) => (contactName ?? "").toLowerCase().split(/\s+/).filter((part) => part.length > 2);
+
+type EmailOwner = Pick<LeadCandidate, "contact_name" | "vanity_domain">;
+
+/**
+ * The best email for the agent, ranked: names the contact, then the agent's vanity domain, an agent carrier
+ * inbox, a personal mail provider. Pages embed vendor addresses (analytics license headers, theme authors), so
+ * anything else is rejected unless `strict` is off (a person-match API that already resolved the agent).
+ */
+export function pickEmail(emails: string[], owner: EmailOwner, { strict = true }: { strict?: boolean } = {}) {
+  const valid = cleanEmails(emails);
+  const parts = nameParts(owner.contact_name);
+  const domainOf = (email: string) => email.split("@")[1] ?? null;
+  return (
+    valid.find((email) => parts.some((part) => email.split("@")[0].includes(part))) ??
+    valid.find((email) => owner.vanity_domain && domainOf(email) === owner.vanity_domain) ??
+    valid.find(isCarrierEmail) ??
+    valid.find((email) => onDomain(domainOf(email), FREE_MAIL_DOMAINS)) ??
+    (strict ? null : (valid[0] ?? null))
+  );
 }
 
 /**
  * Search snippets can mention anyone, so step B only accepts an address that names the agent in its local part
- * or sits on the agent's own vanity domain.
+ * (e.g. marcus.vance.abcd@statefarm.com) or sits on the agent's own vanity domain.
  */
-export function pickMatchingEmail(emails: string[], candidate: Pick<LeadCandidate, "contact_name" | "website" | "custom_domain">) {
-  const { valid } = cleanEmails(emails);
-  const parts = (candidate.contact_name ?? "").toLowerCase().split(/\s+/).filter((part) => part.length > 2);
-  const domain = candidate.custom_domain ? hostOf(candidate.website) : null;
+export function pickMatchingEmail(emails: string[], candidate: Pick<LeadCandidate, "contact_name" | "vanity_domain">) {
+  const valid = cleanEmails(emails);
+  const parts = nameParts(candidate.contact_name);
   return (
     valid.find((email) => parts.some((part) => email.split("@")[0].includes(part))) ??
-    valid.find((email) => domain && email.split("@")[1] === domain) ??
+    valid.find((email) => candidate.vanity_domain && email.split("@")[1] === candidate.vanity_domain) ??
     null
   );
 }
@@ -183,16 +262,22 @@ const norm = (value: string | null | undefined) => (value ?? "").toLowerCase().r
 const urlKey = (value: string | null | undefined) => (value ?? "").toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/[?#].*$/, "").replace(/\/+$/, "");
 export const agencyKey = (agency: string, city: string | null, state: string | null) => `${norm(agency)}|${norm(city)}|${norm(state)}`;
 
-/** Search query for step B: public emails tied to the agent outside the carrier microsite. */
-export function emailSearchQuery(candidate: Pick<LeadCandidate, "contact_name" | "agency_name" | "city">) {
-  const who = candidate.contact_name ?? candidate.agency_name;
-  return `"${who}"${candidate.city ? ` "${candidate.city}"` : ""} ("@gmail.com" OR "email" OR "agency") -site:statefarm.com`;
+/**
+ * Step B query: public emails for the agent on their carrier inbox, vanity domain, Gmail, or any page saying
+ * "email", e.g. `"Bob Smith" "Boise" ("@statefarm.com" OR "@bobsmithins.com" OR "@gmail.com" OR "email")`.
+ * Name and city are capped so the line stays well under Google's 32-word limit.
+ */
+export function emailSearchQuery(candidate: Pick<LeadCandidate, "contact_name" | "agency_name" | "city" | "vanity_domain">, carrierEmailDomain: string | null) {
+  const words = (value: string, max: number) => value.replace(/"/g, "").split(/\s+/).filter(Boolean).slice(0, max).join(" ");
+  const who = words(candidate.contact_name ?? candidate.agency_name, 6);
+  const city = candidate.city ? words(candidate.city, 4) : null;
+  const domains = [...new Set([carrierEmailDomain, candidate.vanity_domain, "gmail.com"].filter((domain): domain is string => Boolean(domain)))];
+  const query = `"${who}"${city ? ` "${city}"` : ""} (${[...domains.map((domain) => `"@${domain}"`), '"email"'].join(" OR ")})`;
+  return query.split(/\s+/).length < MAX_QUERY_WORDS ? query : `"${who}" ("email")`;
 }
 
-type Tally = { stripped: number };
-
 /** Maps actor items -> candidates (before enrichment and dedupe). */
-export function candidatesFromPlaces(items: Item[], fallback: { city: string; state: string }, tally: Tally = { stripped: 0 }): LeadCandidate[] {
+export function candidatesFromPlaces(items: Item[], fallback: { city: string; state: string }): LeadCandidate[] {
   const seen = new Set<string>();
   const out: LeadCandidate[] = [];
   for (const item of items) {
@@ -202,10 +287,9 @@ export function candidatesFromPlaces(items: Item[], fallback: { city: string; st
     if (seen.has(key)) continue;
     seen.add(key);
     const contactName = agentNameFromTitle(title);
-    const scraped = strings(item.emails);
-    tally.stripped += cleanEmails(scraped).carrier.length;
-    const email = pickEmail(scraped, contactName);
     const website = str(item.website);
+    const vanityDomain = isCustomDomain(website) ? hostOf(website) : null;
+    const email = pickEmail(strings(item.emails), { contact_name: contactName, vanity_domain: vanityDomain });
     const itemState = str(item.state);
     out.push({
       key,
@@ -217,8 +301,8 @@ export function candidatesFromPlaces(items: Item[], fallback: { city: string; st
       city: str(item.city) ?? fallback.city,
       state: itemState && itemState.length === 2 ? itemState.toUpperCase() : fallback.state.toUpperCase(),
       website,
-      custom_domain: isCustomDomain(website),
-      facebook_url: (isFacebookUrl(website) ? website : null) ?? strings(item.facebooks).find(isFacebookUrl) ?? null,
+      vanity_domain: vanityDomain,
+      facebook_url: (isFacebookPage(website) ? website : null) ?? strings(item.facebooks).find(isFacebookPage) ?? null,
       maps_url: str(item.url),
       already_in_pipeline: false,
       existing_deal_id: null,
@@ -227,8 +311,121 @@ export function candidatesFromPlaces(items: Item[], fallback: { city: string; st
   return out;
 }
 
+/**
+ * Emails and Facebook page links in HTML: mailto: links, visible text, attributes, and JSON-LD. Other script
+ * bodies are skipped (bundled libraries carry vendor and author addresses).
+ */
+export function contactsFromHtml(html: string) {
+  const decoded = html
+    .replace(/<script\b(?![^>]*application\/ld\+json)[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/&#0*64;|&#x0*40;|&commat;|%40/gi, "@")
+    .replace(/&#0*46;|&#x0*2e;|&period;/gi, ".");
+  const emails = emailsInText(decoded);
+  const facebooks = [...decoded.matchAll(/https?:\/\/(?:www\.|m\.|business\.)?(?:facebook|fb)\.com\/[^"'\s<>)\\]+/gi)]
+    .map((match) => match[0].replace(/[?#].*$/, "").replace(/\/+$/, ""))
+    .filter(isFacebookPage);
+  return { emails, facebooks: [...new Set(facebooks)] };
+}
+
+/** Only public http(s) hostnames: no IP literals, localhost, or internal suffixes (the URLs come from scraped data). */
+function publicHttpUrl(raw: string, base?: string) {
+  try {
+    const url = new URL(raw, base);
+    const host = url.hostname.toLowerCase();
+    const internal = /(^|\.)(localhost|local|internal|lan|home|corp)$/.test(host) || /^[\d.]+$/.test(host) || host.includes(":") || host.includes("[");
+    return (url.protocol === "https:" || url.protocol === "http:") && host.includes(".") && !internal ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readCapped(response: Response) {
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  const decoder = new TextDecoder();
+  let html = "";
+  let bytes = 0;
+  for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+    bytes += chunk.value.byteLength;
+    html += decoder.decode(chunk.value, { stream: true });
+    if (bytes >= SITE_MAX_BYTES) {
+      await reader.cancel();
+      break;
+    }
+  }
+  return html;
+}
+
+/** GET with manual redirects (each hop re-checked as a public URL) under one 4s budget. Null on any failure. */
+async function fetchPage(start: string) {
+  const signal = AbortSignal.timeout(SITE_FETCH_TIMEOUT_MS);
+  let url = publicHttpUrl(start);
+  try {
+    for (let hop = 0; url && hop <= SITE_MAX_REDIRECTS; hop++) {
+      const response = await fetch(url, {
+        redirect: "manual",
+        headers: { "User-Agent": SITE_USER_AGENT, Accept: "text/html,application/xhtml+xml" },
+        signal,
+        cache: "no-store",
+      });
+      if (response.status >= 300 && response.status < 400) {
+        await response.body?.cancel();
+        const location = response.headers.get("location");
+        url = location ? publicHttpUrl(location, url.toString()) : null;
+        continue;
+      }
+      if (!response.ok || !/html|text/i.test(response.headers.get("content-type") ?? "")) {
+        await response.body?.cancel();
+        return null;
+      }
+      return { finalUrl: url.toString(), html: await readCapped(response) };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function mapPool<T, R>(items: T[], concurrency: number, run: (item: T) => Promise<R>) {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+      for (let index = next++; index < items.length; index = next++) results[index] = await run(items[index]);
+    }),
+  );
+  return results;
+}
+
+/**
+ * Free direct scan of each listing website (and /contact while still on the agent's vanity domain). Returns the
+ * enriched candidates plus the keys whose vanity domain 301s to a carrier microsite, which step A then skips.
+ */
+async function scanSites(candidates: LeadCandidate[]) {
+  const targets = candidates.filter((candidate) => candidate.website && !onDomain(hostOf(candidate.website), SOCIAL_DOMAINS) && (!candidate.email || !candidate.facebook_url));
+  const redirected = new Set<string>();
+  const scans = await mapPool(targets, SITE_FETCH_CONCURRENCY, async (candidate) => {
+    const home = await fetchPage(candidate.website!);
+    if (!home) return null;
+    const onVanity = Boolean(candidate.vanity_domain && onDomain(hostOf(home.finalUrl), [candidate.vanity_domain]));
+    if (candidate.vanity_domain && isCarrierSite(home.finalUrl)) redirected.add(candidate.key);
+    const contact = onVanity && !candidate.email ? await fetchPage(new URL("/contact", home.finalUrl).toString()) : null;
+    return contactsFromHtml(`${home.html}\n${contact?.html ?? ""}`);
+  });
+  const byKey = new Map(targets.map((candidate, index) => [candidate.key, scans[index]]));
+  const enriched = candidates.map((candidate) => {
+    const found = byKey.get(candidate.key);
+    if (!found) return candidate;
+    const facebook = candidate.facebook_url ?? found.facebooks[0] ?? null;
+    const email = candidate.email ? null : pickEmail(found.emails, candidate);
+    return { ...candidate, facebook_url: facebook, ...(email ? { email, email_source: "site" as const } : {}) };
+  });
+  return { candidates: enriched, redirected };
+}
+
 /** Step A: fills missing emails (and Facebook pages) from contact-info actor rows, matched by start URL. */
-export function applyWebsiteContacts(candidates: LeadCandidate[], rows: Item[], tally: Tally = { stripped: 0 }) {
+export function applyWebsiteContacts(candidates: LeadCandidate[], rows: Item[]) {
   const byUrl = new Map<string, { emails: string[]; facebooks: string[] }>();
   for (const row of rows) {
     const key = urlKey(str(row.originalStartUrl) ?? str(row.url));
@@ -241,16 +438,15 @@ export function applyWebsiteContacts(candidates: LeadCandidate[], rows: Item[], 
   return candidates.map((candidate) => {
     const found = candidate.website ? byUrl.get(urlKey(candidate.website)) : undefined;
     if (!found) return candidate;
-    const facebook = candidate.facebook_url ?? found.facebooks.find(isFacebookUrl) ?? null;
+    const facebook = candidate.facebook_url ?? found.facebooks.find(isFacebookPage) ?? null;
     if (candidate.email) return { ...candidate, facebook_url: facebook };
-    tally.stripped += cleanEmails(found.emails).carrier.length;
-    const email = pickEmail(found.emails, candidate.contact_name);
+    const email = pickEmail(found.emails, candidate);
     return { ...candidate, facebook_url: facebook, ...(email ? { email, email_source: "website" as const } : {}) };
   });
 }
 
 /** Step B: emails (and Facebook pages) parsed from Google result titles/snippets, matched by query term. */
-export function applySearchResults(candidates: LeadCandidate[], pages: Item[], queryByKey: Map<string, string>, tally: Tally = { stripped: 0 }) {
+export function applySearchResults(candidates: LeadCandidate[], pages: Item[], queryByKey: Map<string, string>) {
   const byQuery = new Map<string, { emails: string[]; facebooks: string[] }>();
   for (const page of pages) {
     const term = str(asRecord(page.searchQuery).term);
@@ -259,9 +455,8 @@ export function applySearchResults(candidates: LeadCandidate[], pages: Item[], q
     for (const result of Array.isArray(page.organicResults) ? page.organicResults : []) {
       const record = asRecord(result);
       const url = str(record.url);
-      if (isCarrierSite(url)) continue;
       entry.emails.push(...emailsInText(`${str(record.title) ?? ""} ${str(record.description) ?? ""}`));
-      if (isFacebookUrl(url)) entry.facebooks.push(url!);
+      if (isFacebookPage(url)) entry.facebooks.push(url!);
     }
     byQuery.set(term, entry);
   }
@@ -271,19 +466,14 @@ export function applySearchResults(candidates: LeadCandidate[], pages: Item[], q
     if (!found) return candidate;
     const facebook = candidate.facebook_url ?? found.facebooks[0] ?? null;
     if (candidate.email) return { ...candidate, facebook_url: facebook };
-    tally.stripped += cleanEmails(found.emails).carrier.length;
     const email = pickMatchingEmail(found.emails, candidate);
     return { ...candidate, facebook_url: facebook, ...(email ? { email, email_source: "search" as const } : {}) };
   });
 }
 
-function asRecord(value: unknown): Item {
-  return value && typeof value === "object" && !Array.isArray(value) ? (value as Item) : {};
-}
-
 /** Step C (optional): Hunter Email Finder for a vanity domain. Returns null on no match; throws a sanitized message. */
 async function hunterLookup(key: string, candidate: LeadCandidate) {
-  const domain = hostOf(candidate.website);
+  const domain = candidate.vanity_domain;
   if (!domain || !candidate.contact_name) return null;
   const params = new URLSearchParams({ domain, full_name: candidate.contact_name, max_duration: "8" });
   const response = await fetch(`https://api.hunter.io/v2/email-finder?${params}`, {
@@ -297,15 +487,14 @@ async function hunterLookup(key: string, candidate: LeadCandidate) {
   const score = typeof data.score === "number" ? data.score : 0;
   const verified = str(asRecord(data.verification).status) === "valid";
   const email = str(data.email);
-  return email && (verified || score >= 70) ? pickEmail([email], candidate.contact_name) : null;
+  return email && (verified || score >= 70) ? pickEmail([email], candidate) : null;
 }
 
 /** Step C (optional): Apollo People Match by name + organization (+ vanity domain), including personal emails. */
 async function apolloLookup(key: string, candidate: LeadCandidate) {
   if (!candidate.contact_name) return null;
   const params = new URLSearchParams({ name: candidate.contact_name, organization_name: candidate.agency_name, reveal_personal_emails: "true" });
-  const domain = candidate.custom_domain ? hostOf(candidate.website) : null;
-  if (domain) params.set("domain", domain);
+  if (candidate.vanity_domain) params.set("domain", candidate.vanity_domain);
   const response = await fetch(`https://api.apollo.io/api/v1/people/match?${params}`, {
     method: "POST",
     headers: { "X-Api-Key": key, "Content-Type": "application/json", "Cache-Control": "no-cache" },
@@ -317,7 +506,7 @@ async function apolloLookup(key: string, candidate: LeadCandidate) {
   const city = str(person.city);
   if (city && candidate.city && norm(city) !== norm(candidate.city)) return null;
   const emails = [str(person.email), ...strings(person.personal_emails)].filter((email): email is string => Boolean(email && !email.includes("email_not_unlocked")));
-  return pickEmail(emails, candidate.contact_name);
+  return pickEmail(emails, candidate, { strict: false });
 }
 
 /** Marks candidates already in the Centravity funnel, by email or normalized agency/listing + city + state. */
@@ -376,11 +565,11 @@ export async function findAgencyLeads(
   const env = finderEnv();
   if (!env.token) throw new StrattError("apify_not_configured", "Set APIFY_API_TOKEN in .env.local (and Vercel) to search for agency leads.", 503);
   const token = env.token;
+  const carrierFocus = carrierFocusFor(carrier_target);
 
   const started = Date.now();
   const remainingS = () => Math.floor((BUDGET_MS - (Date.now() - started)) / 1000);
   const warnings: string[] = [];
-  const tally: Tally = { stripped: 0 };
 
   const places = await runActor(
     token,
@@ -393,12 +582,16 @@ export async function findAgencyLeads(
       skipClosedPlaces: true,
       scrapeContacts: true,
     },
-    { timeoutS: MAPS_TIMEOUT_S, maxItems: max_leads },
+    { timeoutS: MAPS_TIMEOUT_S, maxItems: max_leads, maxChargeUsd: MAPS_MAX_CHARGE_USD },
   );
-  let candidates = candidatesFromPlaces(places, { city, state }, tally).slice(0, max_leads);
+  let candidates = candidatesFromPlaces(places, { city, state }).slice(0, max_leads);
 
-  const runStep = async (label: string, run: (timeoutS: number) => Promise<void>) => {
-    const timeoutS = Math.min(STEP_TIMEOUT_S, remainingS() - 10);
+  let redirected = new Set<string>();
+  if (remainingS() > 40) ({ candidates, redirected } = await scanSites(candidates));
+  else warnings.push("Direct website scan skipped: search time budget used up.");
+
+  const runStep = async (label: string, maxTimeoutS: number, run: (timeoutS: number) => Promise<void>) => {
+    const timeoutS = Math.min(maxTimeoutS, remainingS() - 10);
     if (timeoutS < 15) {
       warnings.push(`${label} skipped: search time budget used up.`);
       return;
@@ -410,37 +603,48 @@ export async function findAgencyLeads(
     }
   };
 
-  const vanity = candidates.filter((candidate) => candidate.custom_domain && (!candidate.email || !candidate.facebook_url));
-  if (env.contactActor && vanity.length) {
-    await runStep("Website email lookup", async (timeoutS) => {
+  const deeper = candidates.filter((candidate) => candidate.vanity_domain && !redirected.has(candidate.key) && !candidate.email);
+  if (env.contactActor && deeper.length) {
+    await runStep("Website email crawl", CRAWL_TIMEOUT_S, async (timeoutS) => {
+      const urls = deeper.map((candidate) => candidate.website!);
       const rows = await runActor(
         token,
         env.contactActor!,
-        { startUrls: vanity.map((candidate) => ({ url: candidate.website })), maxRequestsPerStartUrl: 3, maxDepth: 1, sameDomain: true, mergeContacts: true },
-        { timeoutS, maxItems: vanity.length * 3 },
+        {
+          startUrls: urls.map((url) => ({ url })),
+          maxRequestsPerStartUrl: CONTACT_PAGES_PER_SITE,
+          maxDepth: 1,
+          maxRequests: urls.length * CONTACT_PAGES_PER_SITE,
+          sameDomain: true,
+          mergeContacts: true,
+          proxyConfig: { useApifyProxy: true },
+        },
+        { timeoutS, maxItems: urls.length * CONTACT_PAGES_PER_SITE, maxChargeUsd: STEP_MAX_CHARGE_USD },
       );
-      candidates = applyWebsiteContacts(candidates, rows, tally);
+      candidates = applyWebsiteContacts(candidates, rows);
     });
   }
 
   const missing = candidates.filter((candidate) => !candidate.email).slice(0, MAX_SEARCH_QUERIES);
   if (env.searchActor && missing.length) {
-    await runStep("Google email search", async (timeoutS) => {
-      const queryByKey = new Map(missing.map((candidate) => [candidate.key, emailSearchQuery(candidate)]));
+    await runStep("Google email search", SEARCH_TIMEOUT_S, async (timeoutS) => {
+      const carrierDomain = CARRIER_EMAIL_DOMAINS[carrierFocus] ?? null;
+      const queryByKey = new Map(missing.map((candidate) => [candidate.key, emailSearchQuery(candidate, carrierDomain)]));
+      const queries = [...new Set(queryByKey.values())];
       const pages = await runActor(
         token,
         env.searchActor!,
-        { queries: [...new Set(queryByKey.values())].join("\n"), maxPagesPerQuery: 1, countryCode: "us", languageCode: "en", mobileResults: false },
-        { timeoutS, maxItems: missing.length },
+        { queries: queries.join("\n"), maxPagesPerQuery: 1, countryCode: "us", languageCode: "en", mobileResults: false },
+        { timeoutS, maxItems: queries.length, maxChargeUsd: STEP_MAX_CHARGE_USD },
       );
-      candidates = applySearchResults(candidates, pages, queryByKey, tally);
+      candidates = applySearchResults(candidates, pages, queryByKey);
     });
   }
 
   if (remainingS() > 20) {
     if (env.hunterKey) {
       const key = env.hunterKey;
-      candidates = await paidFallback(candidates, (candidate) => candidate.custom_domain && Boolean(candidate.contact_name), "hunter", (candidate) => hunterLookup(key, candidate), warnings);
+      candidates = await paidFallback(candidates, (candidate) => Boolean(candidate.vanity_domain && candidate.contact_name), "hunter", (candidate) => hunterLookup(key, candidate), warnings);
     }
     if (env.apolloKey && remainingS() > 20) {
       const key = env.apolloKey;
@@ -459,9 +663,8 @@ export async function findAgencyLeads(
       with_email: candidates.filter((candidate) => candidate.email).length,
       already_in_pipeline: candidates.filter((candidate) => candidate.already_in_pipeline).length,
       by_source: bySource,
-      carrier_inboxes_stripped: tally.stripped,
     },
-    carrier_focus: carrierFocusFor(carrier_target),
+    carrier_focus: carrierFocus,
     warnings,
   };
 }

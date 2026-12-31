@@ -24,31 +24,29 @@ export const CENTRAVITY_FORBIDDEN_TERMS: readonly ForbiddenTerm[] = [
   { term: "statefarm", pattern: handle("statefarm") },
 ];
 
+/**
+ * What Centravity writes. The recipient address is deliberately absent: agents often use their carrier inbox
+ * (e.g. first.last.abcd@statefarm.com) and sending there is allowed; the wall governs copy only.
+ */
 export type CentravityCopy = {
   subject?: string | null;
-  body?: string | null;
+  text?: string | null;
+  html?: string | null;
   from?: string | null;
   replyTo?: string | null;
-  to?: string | null;
 };
 export type ComplianceResult = { valid: boolean; violations: string[] };
 
 /**
- * Corporate carrier mail servers. Cold Centravity outreach never goes to these inboxes (subdomains included);
- * scraped addresses on them are treated as blank. Mirrored in SQL by migration 014.
+ * Draft payload keys that route the email rather than form its copy, so a carrier domain in the recipient
+ * address never trips the wall. Mirrored in SQL by enforce_centravity_task_wall (migration 015).
  */
-export const BLOCKED_RECIPIENT_DOMAINS = ["statefarm.com"] as const;
+export const ROUTING_FIELDS: ReadonlySet<string> = new Set(["deal_id", "to_email", "event_key"]);
 
-/** The blocked carrier domain an address belongs to, or null. */
-export function blockedRecipientDomain(email: string | null | undefined) {
-  const domain = email?.trim().toLowerCase().split("@")[1];
-  if (!domain) return null;
-  return BLOCKED_RECIPIENT_DOMAINS.find((blocked) => domain === blocked || domain.endsWith(`.${blocked}`)) ?? null;
-}
-
-export function recipientViolation(email: string | null | undefined) {
-  const blocked = blockedRecipientDomain(email);
-  return blocked ? `to: "${email!.trim().toLowerCase()}" (corporate carrier inbox @${blocked} is blocked for Centravity outreach)` : null;
+/** The draft payload without routing keys: exactly the text a copy scanner or reviewer should judge. */
+export function copyPayload<T>(payload: T): T {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return payload;
+  return Object.fromEntries(Object.entries(payload).filter(([key]) => !ROUTING_FIELDS.has(key))) as T;
 }
 
 /** Beta 2.0 pricing. The stage key `beta_50` predates it; never quote $50 in outbound copy. */
@@ -92,13 +90,12 @@ function fieldViolations(label: string, text: string | null | undefined) {
   return out;
 }
 
-/** Deterministic case-insensitive phrase/handle check of every outbound header and body. */
-export function validateCentravityOutboundCopy({ subject, body, from, replyTo, to }: CentravityCopy): ComplianceResult {
-  const recipient = recipientViolation(to);
+/** Deterministic case-insensitive phrase/handle check of the subject, both bodies, and our own sender headers. */
+export function validateCentravityOutboundCopy({ subject, text, html, from, replyTo }: CentravityCopy): ComplianceResult {
   const violations = [
-    ...(recipient ? [recipient] : []),
     ...fieldViolations("subject", subject),
-    ...fieldViolations("body", body),
+    ...fieldViolations("text_body", text),
+    ...fieldViolations("html_body", html),
     ...fieldViolations("from", from),
     ...fieldViolations("reply-to", replyTo),
   ];
@@ -118,7 +115,8 @@ export const CENTRAVITY_DRAFTER_RULES = `CENTRAVITY OUTBOUND COMPLIANCE WALL (ha
 
 /** Prompt block for the Centravity QC Critic. */
 export const CENTRAVITY_CRITIC_RULES = `CENTRAVITY OUTBOUND COMPLIANCE WALL: automatically FAIL (passed=false, score <= 0.3) any outbound draft that names a carrier or uses any of ${TERM_LIST}, in any casing, spacing, URL, or email address. Quote each offending phrase as a violation. Copy should be framed around captive P&C agency floor scoreboards, producer commission pacing, and AI objection coaching without naming any carrier, and signed "Layne Stoops | Centravity HQ".
-CENTRAVITY PRICING: the beta offer is ${BETA_OFFER_COPY}. FAIL any draft quoting $50 (or "50 dollars") as outdated pricing, and flag any other beta price as a violation.`;
+CENTRAVITY PRICING: the beta offer is ${BETA_OFFER_COPY}. FAIL any draft quoting $50 (or "50 dollars") as outdated pricing, and flag any other beta price as a violation.
+RECIPIENTS: the recipient address is routing, not copy, and is not shown to you. Sending to an agent's carrier inbox (for example @statefarm.com) is allowed; judge only what the email says.`;
 
 /** Centravity playbooks whose output is internal to Layne (never sent) and so outside the outbound wall. */
 const INTERNAL_SKILLS = new Set(["demo_precall_brief"]);
@@ -143,7 +141,7 @@ export function validateCentravityDraft(skillName: string, payload: unknown): Co
     return { valid: true, violations: [] };
   }
   const violations = Object.entries(payload)
-    .filter(([key]) => !INTERNAL_FIELDS.has(key))
+    .filter(([key]) => !INTERNAL_FIELDS.has(key) && !ROUTING_FIELDS.has(key))
     .flatMap(([key, value]) => fieldViolations(key, leafText(value)));
   return { valid: violations.length === 0, violations };
 }
@@ -152,7 +150,7 @@ export function validateCentravityDraft(skillName: string, payload: unknown): Co
 export function outdatedPricingInDraft(skillName: string, payload: unknown) {
   if (!isCentravityOutboundSkill(skillName) || !payload || typeof payload !== "object" || Array.isArray(payload)) return [];
   return Object.entries(payload)
-    .filter(([key]) => !INTERNAL_FIELDS.has(key))
+    .filter(([key]) => !INTERNAL_FIELDS.has(key) && !ROUTING_FIELDS.has(key))
     .flatMap(([key, value]) => findOutdatedPricing(key, leafText(value)));
 }
 

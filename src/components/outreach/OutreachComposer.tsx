@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Check, Loader2, Mail, Pencil, RefreshCw, Save, Send, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { useToast } from "@/components/ui/Toast";
-import { recipientViolation, validateCentravityOutboundCopy } from "@/lib/centravity/compliance";
+import { validateCentravityOutboundCopy } from "@/lib/centravity/compliance";
 import {
   OUTREACH_STEPS,
   SENDABLE_STATUSES,
@@ -66,17 +66,14 @@ export function OutreachComposer({ task, onPatched, initialStep, showCritic = fa
   const criticLocked = task.status === "approved";
   const compliance = validateCentravityOutboundCopy({
     subject: copy.subject,
-    body: copy.body,
+    text: copy.body,
     from: config?.from,
     replyTo: config?.reply_to,
   });
-  const recipientBlocked = recipientViolation(row?.to_email ?? recipient?.to_email);
 
   const blocker = !task.critic_passed
     ? "Critic gate: the QC Critic must pass this sequence first"
-    : recipientBlocked
-      ? "Recipient blocked: corporate carrier inbox. Edit the To: address"
-      : !compliance.valid
+    : !compliance.valid
       ? "Compliance wall: remove the carrier / Stoops references below"
       : dirty
         ? "Save your edits first"
@@ -162,11 +159,6 @@ export function OutreachComposer({ task, onPatched, initialStep, showCritic = fa
     const email = toDraft.trim().toLowerCase();
     if (!EMAIL_PATTERN.test(email)) {
       toast({ kind: "error", title: "Enter a valid email address" });
-      return;
-    }
-    const blocked = recipientViolation(email);
-    if (blocked) {
-      toast({ kind: "error", title: "Corporate carrier inbox blocked", body: blocked });
       return;
     }
     if (email === recipient?.to_email) {
@@ -276,12 +268,6 @@ export function OutreachComposer({ task, onPatched, initialStep, showCritic = fa
       ) : (
         <p className="text-xs text-ink-faint">
           {loading ? "Loading sequence..." : "The three emails appear here once the Supervisor finishes drafting."}
-        </p>
-      )}
-      {recipientBlocked && (
-        <p role="alert" className="mb-2 flex items-center gap-1.5 rounded-md border border-signal-crimson/40 bg-signal-crimson/10 p-2 text-[11px] text-signal-crimson">
-          <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-          {recipientBlocked}. Edit the To: address to the agent&apos;s own inbox.
         </p>
       )}
       {config && !config.postal_address_set && (
