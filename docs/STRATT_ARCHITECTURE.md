@@ -971,7 +971,7 @@ Ten parallel service-role reads, compiled into `sync_entry_text`:
 2. 5-VAULT OPERATIONAL PULSE
 Centravity
 - Pipeline (6 deals): Enriched 1 · Sequence Active 1 · Demo Booked 2 · Demo No-Show 0 · Beta ($75) 1 · Full MRR 1
-- Active $75/mo beta pipeline: 1 seat · $50/mo
+- Active $75/mo Beta 2.0 pipeline: 1 seat · $75/mo
 - Outreach: 0 sent · 0 queued
 - Awaiting Layne: none
 Stoops Insurance [AIR-GAP ENFORCED]
@@ -1257,9 +1257,7 @@ Upstream failures map to `apify_auth_failed`, `apify_billing`, `apify_timeout`, 
 - **Step 1 queue sync:** a Step 1 send that is queued past the warmup cap now also marks the Flight Deck task `approved`, the same as a delivered send.
 
 ### Beta pricing
-- The `beta_50` stage label is now `Beta ($50)`.
-- `BETA_PRICE_CENTS = 5000` (`sequence.ts`). `betaDefaultValue` seeds 5000 when a Centravity card with no value moves to Beta, from either the board or the voice tool.
-- Copy updated to $50/mo: Analytics KPI, doc-sync line, Memory placeholder, the `beta-outreach-cascade` playbook, and `wiki/centravity/brand-and-offer.md`.
+Superseded by Phase 3F (section 22): Beta 2.0 is $75/month, and $50 is retired pricing.
 
 ### Env (server-only)
 - `APIFY_API_TOKEN`: required for the lead finder.
@@ -1280,3 +1278,42 @@ Upstream failures map to `apify_auth_failed`, `apify_billing`, `apify_timeout`, 
 - **Queue sync:** with the cap at 1, Step 1 was queued for the next 16:00 UTC window and the task became `approved`.
 - **UI:** headless Chrome showed the board, both modals, and the drawer composer.
 - All test data was removed. `npm run typecheck`, `npm run lint`, and `npm run build` pass.
+
+## 22. Phase 3F: Beta 2.0 ($75/mo) Pricing + Agency Email Waterfall & Carrier Inbox Guardrail
+
+### Beta 2.0 pricing ($75/month for 60 days)
+- **Board:** the `beta_50` stage is labeled `Beta ($75)`. The stage key is unchanged (`BETA_STAGE`), because renaming it would need a data migration across deals, the Cal webhook, analytics, and doc-sync.
+- **Defaults** (`sequence.ts`): `BETA_PRICE_CENTS = 7500` and `BETA_PLAN = "beta_75"`. When a Centravity card with no value moves into Beta, from the board (`moveDealToStage`) or the voice tool (`update_deal_stage` without `value_usd`), `betaDefaults()` sets `value_cents: 7500` and `metadata.plan: "beta_75"`.
+- **Copy:** the Analytics KPI, the doc-sync line, the Memory placeholder, `wiki/centravity/brand-and-offer.md`, and the `beta-outreach-cascade` and `cold-demo-outreach` playbooks all say "$75/month (60-day Beta 2.0)".
+- **Prompts:** the Supervisor drafter rules quote `BETA_OFFER_COPY`. The QC Critic rules fail any draft quoting $50.
+- **Deterministic Critic check:** `findOutdatedPricing()` in `compliance.ts` flags "$50", "$50.00", "50 dollars/bucks/usd", and "fifty dollars". It does not flag $500, $50,000, or $75. For Centravity tasks the Critic adds an `Outdated pricing:` issue.
+- **Database:** skills load from `skills/<workspace>/*.md` only, so no DB rows exist for them. The live `brand_wikis` row for centravity `brand-and-offer` was updated in place. Migration 014 rewrites the old Migration 007 seed line for any other environment. `stratt_memories`, `workspaces`, and existing outreach rows contained no $50 pricing.
+
+### Agency email waterfall (`lead-finder.ts`)
+State Farm Maps listings point to statefarm.com microsites that hide the agent's email, so each lead goes through these steps in order. Each step only processes leads that still have no email, and the whole run is capped at a 270 s budget.
+1. **Maps** (`APIFY_ACTOR_ID`): uses the place emails from the `scrapeContacts` add-on. `agentNameFromTitle` turns "Bob Smith - State Farm Insurance Agent" into the contact "Bob Smith" and the agency "Bob Smith Agency". The raw title is kept as `listing_title`, and dedupe matches on both.
+2. **Step A, own website** (`APIFY_CONTACT_ACTOR_ID`): runs only on non-carrier, non-social vanity domains (`custom_domain`). Carrier microsites never yield an email, so they're skipped. It also collects a Facebook page URL.
+3. **Step B, Google snippets** (`APIFY_SEARCH_ACTOR_ID`, default `apify/google-search-scraper`): one query per missing lead, at most 10 per search, in the form `"{contact}" "{city}" ("@gmail.com" OR "email" OR "agency") -site:statefarm.com`. Emails are parsed with a strict regex. Junk domains are dropped (sentry.io, wixpress.com, example.com, and others). An email is accepted only when its local part contains the agent's name or it is on the agent's own vanity domain. Facebook result URLs fill `facebook_url`.
+4. **Step C, optional paid fallbacks** (at most 10 lookups each, 3 concurrent, stopping at the first failure with a warning):
+   - **Hunter Email Finder** (`HUNTER_API_KEY`): vanity domains only. Accepts a score of 70+ or a `valid` verification.
+   - **Apollo People Match** (`APOLLO_API_KEY`): matches on name plus agency (or domain) with `reveal_personal_emails`. Apollo has no city parameter, so a returned city that disagrees with the search city is discarded.
+   - With only `APIFY_API_TOKEN` set, steps 1 to 3 still run.
+5. Each candidate's `email_source` is one of `maps`, `website`, `search`, `apollo`, or `hunter`. `stats.by_source` and `stats.carrier_inboxes_stripped` drive the search toast.
+
+### Corporate carrier inbox guardrail
+`BLOCKED_RECIPIENT_DOMAINS = ["statefarm.com"]` covers the domain and every subdomain (`blockedRecipientDomain`, `recipientViolation`). These inboxes are blocked at every layer:
+- **Scraper:** `cleanEmails` discards @statefarm.com addresses at every step and counts them, so the lead stays blank.
+- **Ingest:** `ingestLeads` returns `rejected:carrier_inbox` with `deal_id: null` and creates no card. `planDraft` returns `skipped:carrier_inbox`, and `writeOutreachRows` throws 422 `carrier_inbox_blocked`.
+- **Routes and UI:**
+  - `/api/centravity/recipient` returns 422.
+  - New Lead, the drawer's To: input, and the composer's To: field all reject the address client-side.
+  - The composer shows a crimson alert, and the Lead Finder marks the row as blocked and won't select it.
+- **Send path:** `validateCentravityOutboundCopy` now takes `to`, so the step check, the queue, and the final dispatch in `sender.ts` all refuse the address.
+- **Database** (Migration 014): `centravity_blocked_recipient(text)` plus the rewritten `enforce_centravity_outreach_wall()`. The trigger now also fires on `to_email` updates and rejects blocked recipients on insert and on any unsent update.
+
+### Manual lookup (Lead Finder preview)
+Rows whose email is still blank show 1-click **LinkedIn**, **Google**, and **Facebook** links next to the email input (or **FB page** when a page was found). They open in a new tab and search for `"{contact}" "{city}" insurance email`.
+
+### Env (server-only)
+- `APIFY_API_TOKEN`: required.
+- Optional: `APIFY_ACTOR_ID`, `APIFY_CONTACT_ACTOR_ID`, `APIFY_SEARCH_ACTOR_ID` (set any of these to `none` to skip that step), `HUNTER_API_KEY`, and `APOLLO_API_KEY` (the last two consume paid credits).

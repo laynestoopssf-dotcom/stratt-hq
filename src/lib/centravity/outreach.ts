@@ -4,7 +4,7 @@ import { StrattError } from "@/lib/api/errors";
 import type { Lead } from "@/lib/schemas/webhooks";
 import type { Draft } from "@/lib/stratt/drafter";
 import { ensureSubject, fillPlaceholders, tidyBody } from "@/lib/centravity/copy";
-import { stripCarrierMentions } from "@/lib/centravity/compliance";
+import { recipientViolation, stripCarrierMentions } from "@/lib/centravity/compliance";
 import {
   CENTRAVITY_TRACK,
   DEFAULT_CAL_URL,
@@ -151,6 +151,8 @@ export async function writeOutreachRows(
   const metadata = (deal.metadata ?? {}) as Record<string, unknown>;
   const toEmail = typeof metadata.email === "string" ? metadata.email : null;
   if (!toEmail) throw new StrattError("deal_missing_email", "The prospect card has no email.", 422);
+  const blocked = recipientViolation(toEmail);
+  if (blocked) throw new StrattError("carrier_inbox_blocked", `Centravity compliance wall: ${blocked}.`, 422);
 
   const { data: existing, error } = await admin.from("outreach_emails").select("*").eq("deal_id", deal.id);
   if (error) throw new StrattError("outreach_lookup_failed", error.message, 500);

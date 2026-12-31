@@ -28,7 +28,12 @@ export const pipelineLeadsSchema = z.object({
 export type PipelineLeadsResult = {
   ok: true;
   received: number;
-  results: { email: string; deal_id: string; deal_created: boolean; stage: string; task_id?: string; drafting: string }[];
+  /** deal_id / stage are null when the lead was rejected (e.g. drafting "rejected:carrier_inbox"). */
+  results: { email: string; deal_id: string | null; deal_created: boolean; stage: string | null; task_id?: string; drafting: string }[];
+};
+
+export const REJECTION_LABELS: Record<string, string> = {
+  "rejected:carrier_inbox": "corporate @statefarm.com inbox blocked",
 };
 
 export const recipientSchema = z.object({
@@ -45,32 +50,63 @@ export const leadFinderSearchSchema = z.object({
   max_leads: z.union([z.literal(5), z.literal(10), z.literal(20)]).default(10),
 });
 
+export const EMAIL_SOURCES = ["maps", "website", "search", "apollo", "hunter"] as const;
+export type EmailSource = (typeof EMAIL_SOURCES)[number];
+
 export type LeadCandidate = {
   key: string;
+  /** "Bob Smith Agency" when the Maps title is "Bob Smith - State Farm Insurance Agent", else the title. */
   agency_name: string;
+  listing_title: string;
   contact_name: string | null;
   email: string | null;
-  /** Where the email came from; null when none was found and the user must type one. */
-  email_source: "maps" | "website" | null;
+  /** Which waterfall step found the email; null when none was found and the user must type one. */
+  email_source: EmailSource | null;
   city: string | null;
   state: string | null;
   website: string | null;
+  /** True for a non-carrier vanity domain (not a statefarm.com-style agent microsite). */
+  custom_domain: boolean;
+  facebook_url: string | null;
   maps_url: string | null;
   already_in_pipeline: boolean;
   /** Existing prospect card matched by email or agency + city + state. */
   existing_deal_id: string | null;
 };
 
+/** One-click manual lookups for a lead the scrapers could not find an email for. */
+export function manualLookupLinks(candidate: Pick<LeadCandidate, "contact_name" | "agency_name" | "city">) {
+  const who = candidate.contact_name ?? candidate.agency_name;
+  const quoted = `"${who}"${candidate.city ? ` "${candidate.city}"` : ""} insurance email`;
+  const plain = [who, candidate.city, "insurance"].filter(Boolean).join(" ");
+  return {
+    linkedin: `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(plain)}`,
+    google: `https://www.google.com/search?q=${encodeURIComponent(quoted)}`,
+    facebook: `https://www.facebook.com/search/top/?q=${encodeURIComponent(plain)}`,
+  };
+}
+
 export type LeadFinderConfig = {
   configured: boolean;
   token_env: "APIFY_API_TOKEN";
   maps_actor: string;
   contact_actor: string | null;
+  search_actor: string | null;
+  /** Optional paid fallbacks detected from env (never the keys themselves). */
+  apollo: boolean;
+  hunter: boolean;
 };
 
 export type LeadFinderResult = {
   candidates: LeadCandidate[];
-  stats: { found: number; with_email: number; already_in_pipeline: number };
+  stats: {
+    found: number;
+    with_email: number;
+    already_in_pipeline: number;
+    /** Emails found per waterfall step, plus corporate carrier addresses discarded. */
+    by_source: Record<EmailSource, number>;
+    carrier_inboxes_stripped: number;
+  };
   carrier_focus: string;
   warnings: string[];
 };

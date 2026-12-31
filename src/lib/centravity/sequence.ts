@@ -1,14 +1,21 @@
 /** Client-safe Centravity cold-outreach sequence rules shared by the API routes and the cockpit UI. */
+import type { Json } from "@/types/database";
 
 export const CENTRAVITY_TRACK = "saas_pipeline";
 
-/** 60-day beta seat: $50/mo. */
-export const BETA_PRICE_CENTS = 5000;
+/** Beta 2.0 seat: $75/mo for 60 days. */
+export const BETA_PRICE_CENTS = 7500;
+export const BETA_PLAN = "beta_75";
+/** Stage key predates Beta 2.0 pricing; renaming it would need a data migration across deals and the Cal webhook. */
 export const BETA_STAGE = "beta_50";
 
-/** Seeds the beta seat value when a Centravity card lands in Beta with no value set. */
-export function betaDefaultValue(workspaceId: string, stage: string, currentCents: number): { value_cents?: number } {
-  return workspaceId === "centravity" && stage === BETA_STAGE && !currentCents ? { value_cents: BETA_PRICE_CENTS } : {};
+type BetaDeal = { value_cents: number; metadata: Json };
+
+/** Seeds the Beta 2.0 seat value and plan when a Centravity card lands in Beta with no value set. */
+export function betaDefaults(workspaceId: string, stage: string, deal: BetaDeal): { value_cents?: number; metadata?: { [key: string]: Json | undefined } } {
+  if (workspaceId !== "centravity" || stage !== BETA_STAGE || deal.value_cents) return {};
+  const metadata = deal.metadata && typeof deal.metadata === "object" && !Array.isArray(deal.metadata) ? deal.metadata : {};
+  return { value_cents: BETA_PRICE_CENTS, metadata: { ...metadata, plan: BETA_PLAN } };
 }
 
 export const DEFAULT_CAL_URL = "https://cal.com/centravity/15min";

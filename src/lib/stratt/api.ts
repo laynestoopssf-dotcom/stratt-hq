@@ -85,6 +85,7 @@ const ERROR_TITLES: Record<string, string> = {
   apify_timeout: "Apify search timed out",
   apify_unreachable: "Apify unreachable",
   apify_failed: "Apify actor run failed",
+  carrier_inbox_blocked: "Corporate carrier inbox blocked",
 };
 
 export function strattErrorTitle(code: string, fallback: string): string {

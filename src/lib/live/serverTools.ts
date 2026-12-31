@@ -4,7 +4,7 @@ import { z } from "zod";
 import { StrattError } from "@/lib/api/errors";
 import { AGENT_NAME_PATTERN, agentLabel } from "@/lib/agents";
 import { prepareOutreachStep, sendOutreachStep, suppressPendingOutreach } from "@/lib/centravity/sender";
-import { STEP_LABELS, TRANSPORT_LABELS, betaDefaultValue, isOutreachClosed } from "@/lib/centravity/sequence";
+import { STEP_LABELS, TRANSPORT_LABELS, betaDefaults, isOutreachClosed } from "@/lib/centravity/sequence";
 import { prepareLorrettaHandoff, reelTitle, sendLorrettaHandoff } from "@/lib/heygen/lorrettaServer";
 import { REEL_SKILL_ID, REEL_WORKSPACE, parseReelDraft } from "@/lib/heygen/reel";
 import { KDP_SKILL, createKdpProject } from "@/lib/kdp/promote";
@@ -339,15 +339,14 @@ async function managePipelineDeal({ admin }: Ctx, args: Args<"manage_pipeline_de
   const metadata = args.append_note
     ? { ...meta, notes: [...notes, { at: now, text: args.append_note, source: "boardroom_call" }].slice(-50) as Json }
     : meta;
+  const beta = args.value_usd === undefined ? betaDefaults(args.workspace_id, stage, { value_cents: deal.value_cents, metadata }) : {};
 
   const { data: updated, error } = await admin
     .from("pipeline_deals")
     .update({
       stage,
-      ...(args.value_usd !== undefined
-        ? { value_cents: Math.round(args.value_usd * 100) }
-        : betaDefaultValue(args.workspace_id, stage, deal.value_cents)),
-      metadata,
+      ...(args.value_usd !== undefined ? { value_cents: Math.round(args.value_usd * 100) } : beta.value_cents ? { value_cents: beta.value_cents } : {}),
+      metadata: beta.metadata ?? metadata,
       last_activity_at: now,
     })
     .eq("id", deal.id)

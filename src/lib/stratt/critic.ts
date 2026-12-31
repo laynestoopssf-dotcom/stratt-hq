@@ -8,7 +8,7 @@ import { recordAgentRun } from "./ledger";
 import { getSkill, type Skill } from "@/lib/skills/loader";
 import { loadBrandWikiContext } from "@/lib/wikis/server";
 import { REEL_SKILL_ID, reelPreflight } from "@/lib/heygen/reel";
-import { CENTRAVITY_CRITIC_RULES, isCentravityOutboundSkill, validateCentravityDraft } from "@/lib/centravity/compliance";
+import { CENTRAVITY_CRITIC_RULES, isCentravityOutboundSkill, outdatedPricingInDraft, validateCentravityDraft } from "@/lib/centravity/compliance";
 import type { Database, Json, Tables } from "@/types/database";
 import type { CriticResult } from "./types";
 
@@ -83,6 +83,9 @@ function deterministicChecks(
   if (task.workspace_id === "centravity") {
     for (const violation of validateCentravityDraft(task.skill_name, task.draft_payload).violations) {
       violations.push(`Centravity compliance wall: ${violation}`);
+    }
+    for (const violation of outdatedPricingInDraft(task.skill_name, task.draft_payload)) {
+      violations.push(`Outdated pricing: ${violation}`);
     }
   }
 

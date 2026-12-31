@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireOwner } from "@/lib/auth/requireOwner";
 import { StrattError, apiError, errorResponse } from "@/lib/api/errors";
+import { recipientViolation } from "@/lib/centravity/compliance";
 import { recipientSchema } from "@/lib/centravity/leads-shared";
 import { findCentravityDeal, leadRef } from "@/lib/centravity/outreach";
 import { SENDABLE_STATUSES } from "@/lib/centravity/sequence";
@@ -16,6 +17,8 @@ export async function POST(request: Request) {
   const body = recipientSchema.safeParse(await request.json().catch(() => null));
   if (!body.success) return apiError(400, "invalid_request", z.prettifyError(body.error));
   const { deal_id, email } = body.data;
+  const blocked = recipientViolation(email);
+  if (blocked) return apiError(422, "carrier_inbox_blocked", `Centravity compliance wall: ${blocked}.`);
 
   try {
     const admin = createSupabaseAdminClient();

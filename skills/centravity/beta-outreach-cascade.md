@@ -2,7 +2,7 @@
 skill_id: beta_outreach_cascade
 workspace_id: centravity
 title: Beta Outreach Cascade
-description: Agency-owner pain-point hook, landing page angle, and a 3-step $50/mo 60-day beta sequence ending in a 15-minute Cal.com demo.
+description: Agency-owner pain-point hook, landing page angle, and a 3-step Beta 2.0 ($75/month, 60 days) sequence ending in a 15-minute Cal.com demo.
 default_directive: Build a beta outreach cascade for captive P&C agency owners who find out the month is lost on the 28th.
 forbidden_terms:
   - endorsed by
@@ -39,13 +39,13 @@ output_fields:
     description: Exactly three outreach emails (day 0, day 3, day 7). Each item includes a subject line and body.
   - name: demo_cta
     type: string
-    description: The closing call to action for a 15-minute Cal.com demo, including the $50/mo 60-day beta offer.
+    description: The closing call to action for a 15-minute Cal.com demo, including the Beta 2.0 offer: $75/month for 60 days.
 ---
 
 # Beta Outreach Cascade (Centravity)
 
 ## Mission
-Fill the Centravity beta cohort: $50/month (capped rate) for 60 days, then standard pricing. The only conversion goal is a booked 15-minute Cal.com demo.
+Fill the Centravity Beta 2.0 cohort: $75/month (capped rate) for 60 days, then standard pricing. Never quote $50 or any other beta price; $50 is retired pricing and the QC Critic fails it. The only conversion goal is a booked 15-minute Cal.com demo.
 
 ## Audience
 Owners and office managers of captive P&C agencies (5-40 staff) running a producer floor: production tracked in spreadsheets, commission pacing discovered at month-end, and new producers who stall on objections.
@@ -61,7 +61,7 @@ Owners and office managers of captive P&C agencies (5-40 staff) running a produc
 3. **Sequence (exactly 3 emails):**
    - Day 0: pain + one-line product promise + soft ask.
    - Day 3: a short before/after story of one agency workflow.
-   - Day 7: the beta offer ($50/mo for 60 days, cancel anytime) + Cal.com demo link placeholder `{{cal_link}}`.
+   - Day 7: the Beta 2.0 offer ($75/month for 60 days, cancel anytime) + Cal.com demo link placeholder `{{cal_link}}`.
    - Frame every email around the agency floor scoreboard, producer commission pacing, and AI objection coaching, and sign each one exactly `Layne Stoops | Centravity HQ`.
 4. **Demo CTA:** one sentence, specific, includes "15 minutes" and the beta terms.
 

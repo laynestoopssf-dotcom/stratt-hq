@@ -5,6 +5,7 @@ import { Loader2, Mail, Sparkles } from "lucide-react";
 import { SectionLabel } from "@/components/ui/SectionLabel";
 import { useToast } from "@/components/ui/Toast";
 import { useRealtimeTable } from "@/hooks/useRealtimeTable";
+import { recipientViolation } from "@/lib/centravity/compliance";
 import { isOutreachClosed } from "@/lib/centravity/sequence";
 import { callStratt, strattErrorTitle } from "@/lib/stratt/api";
 import { humanize } from "@/lib/workspaces";
@@ -22,6 +23,7 @@ const DRAFT_OUTCOMES: Record<string, string> = {
   "skipped:already_contacted": "Step 1 was already sent; the sequence cannot be re-drafted.",
   "skipped:drafting_in_progress": "The Supervisor is already drafting this sequence.",
   "skipped:already_drafted": "A sequence already exists for this prospect.",
+  "skipped:carrier_inbox": "The recipient is a corporate @statefarm.com inbox. Change the To: address first.",
 };
 
 function metaText(deal: Tables<"pipeline_deals">, key: string) {
@@ -45,7 +47,9 @@ export function DealOutreachPanel({ deal }: { deal: Tables<"pipeline_deals"> }) 
     return candidates.find((candidate) => candidate.id === linkedId) ?? candidates[0] ?? null;
   }, [tasks, steps, deal.id]);
 
-  const email = metaText(deal, "email");
+  const storedEmail = metaText(deal, "email");
+  const carrierInbox = recipientViolation(storedEmail);
+  const email = carrierInbox ? null : storedEmail;
   const closed = isOutreachClosed(deal.stage);
   const inFlight = Boolean(task && IN_FLIGHT.includes(task.status));
   const anySent = steps.some((row) => row.status === "sent");
@@ -121,7 +125,13 @@ export function DealOutreachPanel({ deal }: { deal: Tables<"pipeline_deals"> }) 
         </p>
       )}
 
-      {!email && !closed && (
+      {carrierInbox && steps.length === 0 && (
+        <p role="alert" className="rounded-md border border-signal-crimson/40 bg-signal-crimson/10 p-2 text-[11px] text-signal-crimson">
+          {carrierInbox}. Enter the agent&apos;s own inbox below.
+        </p>
+      )}
+
+      {!email && !closed && steps.length === 0 && (
         <form
           className="flex items-center gap-1.5 rounded-md border border-signal-gold/40 bg-signal-gold/5 p-2"
           onSubmit={(event) => {

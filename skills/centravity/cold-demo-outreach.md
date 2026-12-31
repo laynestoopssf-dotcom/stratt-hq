@@ -60,7 +60,7 @@ output_fields:
     type: string
     max_chars: 900
     must_include: ["no thanks"]
-    description: +7 business days breakup. Polite close-the-loop, the 60-day beta at the exact monthly price in the brand wiki (cancel anytime) for agencies who want in, the Cal.com link, the reply-with-a-time option, the signature, then the opt-out line. Plain text with a blank line between paragraphs, the URL on its own line, and the one-line signature.
+    description: +7 business days breakup. Polite close-the-loop, the 60-day Beta 2.0 at exactly $75/month (cancel anytime) for agencies who want in, the Cal.com link, the reply-with-a-time option, the signature, then the opt-out line. Plain text with a blank line between paragraphs, the URL on its own line, and the one-line signature.
   - name: personalization_rationale
     type: string
     max_chars: 600
@@ -77,13 +77,13 @@ Book one 15-minute Cal.com demo with one specific captive P&C agency owner. Thre
 
 ## The offer
 - **15-minute demo** on the owner's own floor: a live agency floor scoreboard, producer commission pacing (where each producer lands at month-end at today's pace), and AI objection coaching for producers.
-- **60-day beta** at the exact monthly price in the brand wiki's offer ladder, with white-glove setup and a direct founder line. Cancel anytime. Never invent, round, or discount the price, and never offer free days or a free trial.
+- **60-day Beta 2.0 at exactly $75/month** (the brand wiki offer ladder), with white-glove setup and a direct founder line. Cancel anytime. Never invent, round, or discount the price, and never offer free days or a free trial.
 - Paste the Cal.com link from the directive exactly, as a bare URL on its own line, in all three emails, followed by a low-friction reply option (for example: "Not a calendar person? Just reply with a time that works and I'll send the invite.").
 
 ## Sequence
 1. **Day 0 - the hook:** first name, one proof-of-research line, their pain in plain words ("finding out the month is lost on the 28th"), one-sentence product promise, soft ask for 15 minutes, link.
 2. **+3 business days - the nudge:** a short before/after of a month-end pacing moment. One question. No guilt.
-3. **+7 business days - the breakup:** close the loop politely, mention the 60-day beta (at the wiki price) for agencies that want early access, link, and an easy out.
+3. **+7 business days - the breakup:** close the loop politely, mention the 60-day Beta 2.0 at $75/month for agencies that want early access, link, and an easy out.
 
 ## Format rules
 - Plain text only. Short paragraphs of one to three sentences, separated by a blank line (two newlines). No bullets, bold, links other than the Cal.com URL, images, or tracking language.
