@@ -13,6 +13,7 @@ const sendSchema = z.object({
   task_id: z.uuid(),
   step_number: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
   dry_run: z.boolean().optional(),
+  auto_schedule_followups: z.boolean().optional(),
 });
 
 /** Cockpit config for the Approval Drawer: the active transport and today's warmup usage. Never returns secrets. */
@@ -56,6 +57,7 @@ export async function POST(request: Request) {
       taskId: parsed.data.task_id,
       stepNumber: parsed.data.step_number,
       dryRun: parsed.data.dry_run,
+      autoScheduleFollowups: parsed.data.auto_schedule_followups,
     });
     return NextResponse.json(result);
   } catch (err) {

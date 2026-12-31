@@ -1282,6 +1282,8 @@ Superseded by Phase 3F (section 22): Beta 2.0 is $75/month, and $50 is retired p
 ## 22. Phase 3F: Beta 2.0 ($75/mo) Pricing + Agency Email Waterfall & Carrier Inbox Guardrail
 
 ### Beta 2.0 pricing ($75/month for 60 days)
+
+Superseded by the Round 2 offer correction later in Phase 3H: first 60 days are free, then $75/month locked in for life. The heading and bullets below record what Phase 3F shipped.
 - **Board:** the `beta_50` stage is labeled `Beta ($75)`. The stage key is unchanged (`BETA_STAGE`), because renaming it would need a data migration across deals, the Cal webhook, analytics, and doc-sync.
 - **Defaults** (`sequence.ts`): `BETA_PRICE_CENTS = 7500` and `BETA_PLAN = "beta_75"`. When a Centravity card with no value moves into Beta, from the board (`moveDealToStage`) or the voice tool (`update_deal_stage` without `value_usd`), `betaDefaults()` sets `value_cents: 7500` and `metadata.plan: "beta_75"`.
 - **Copy:** the Analytics KPI, the doc-sync line, the Memory placeholder, `wiki/centravity/brand-and-offer.md`, and the `beta-outreach-cascade` and `cold-demo-outreach` playbooks all say "$75/month (60-day Beta 2.0)".
@@ -1359,3 +1361,59 @@ Both enrichment actors returned `max-total-charge-usd-below-minimum`: "Maximum c
 6. **Sources:** `email_source` adds `site` (free scan) next to `website` (Apify crawl). `stats.carrier_inboxes_stripped` is gone.
 
 **Live smoke (Boise, 1 lead):** probes returned HTTP 201 for both enrichment actors. The end-to-end `findAgencyLeads` run finished in 83 s with zero warnings, across Maps, the site scan (Facebook page found), the crawl, and the search. That agent publishes no email anywhere, which is what the manual lookup links are for. An earlier run caught the vendor-email problem: an embedded keen.io library header was returning `team@keen.io`, which led to the script skip and the domain ranking.
+
+## 24. Phase 3H: Auto-Scheduled Follow-ups + Cancel, and the Fellow-Agency-Owner Voice
+
+### Opt-in auto-schedule (default off)
+- **Default is unchanged:** a Step 1 send promotes Steps 2 and 3 from `draft` to `ready_to_send`, and Layne sends them by hand.
+- **Opt-in:** the composer shows **Auto-schedule Step 2 (+3 business days) & Step 3 (+7 business days)** on Step 1, unchecked. It sends `auto_schedule_followups: true` to `POST /api/stratt/send-outreach`. The voice tool `send_approved_outreach` takes the same flag (default false) and reads it back before confirming.
+- **Timing:** `stepDueAt(step1SentAt, step)` is now the 08:00 Pacific window on the Nth Pacific business day after Step 1 is sent (DST-aware). The "Due" label and `scheduled_for` use the same instant.
+- **Scheduled rows:** Steps 2 and 3 become `queued`, with that `scheduled_for` and an `error_note` starting `Scheduled follow-up`. `queueKind(row)` uses the prefix to tell a follow-up (`follow_up`) from warmup-cap overflow (`warmup_cap`). The composer badges them "scheduled" or "cap queued". No DDL was needed.
+- **Cap-queued Step 1:** if the warmup cap is full, `pipeline_deals.metadata.followups.state` becomes `pending` and Steps 2 and 3 stay `draft`. When the cron actually sends Step 1, `sendOutreachStep` sees `pending` and schedules the follow-ups from the real `sent_at`.
+- **State:** `metadata.followups = { state: pending | scheduled | paused | cancelled, updated_at }`.
+
+### Cron drain fixes (`drainOutreachQueue` + `drainDecision`)
+- **Closed deal:** a due row whose deal has left cold outreach (or no longer exists) runs `cancelScheduledFollowups` instead of being retried forever.
+- **Step order:** if the previous step is unsent (for example, Step 2 was pushed by the cap), or it went out this morning, the row stays `queued` and rolls to the next weekday window. It no longer fails with `step_out_of_order`.
+- **Response:** `{ due, sent, requeued, deferred, suppressed, failed[] }`.
+
+### Cancellation
+- **New stages:** `replied` (after `sequence_active`) and `closed_lost` (at the end of the track). Both are in `OUTREACH_CLOSED_STAGES` and analytics (open pipeline, replied and lost counts).
+- **Migration 016 (data only):** `pipeline_deals.stage` has no check constraint. The migration updates `workspaces.compliance_rules.pipeline_stages` and refreshes the live `brand-and-offer` wiki. It was applied live on 2026-12-31.
+- **Single exit:** `cancelScheduledFollowups(admin, dealId, reason, { fromStep })` suppresses unsent steps and marks the state `cancelled`. Callers are the Cal.com booking webhook, the Boardroom `manage_pipeline_deal` tool, the cron, and the new owner route `POST /api/stratt/deal-stage`.
+- **Board moves:** `/pipelines` board arrows and the Deal Drawer stage picker now go through `POST /api/stratt/deal-stage` instead of writing from the browser. Every Centravity move into a closed stage cancels in the same request, and the toast lists the cancelled steps.
+- **Drawer controls:** `POST /api/centravity/followups { deal_id, action }` (owner only), shown in `DealOutreachPanel` while follow-ups are queued, paused, or pending.
+  - **Pause:** queued Steps 2 and 3 go back to `ready_to_send` and the state becomes `paused`.
+  - **Resume:** each step is re-queued at its original window, or the next window if that has passed. Step 3 always lands at least one window after Step 2.
+  - **Cancel:** suppresses Steps 2 and 3 only and never touches Step 1.
+
+### Fellow-agency-owner voice
+- **Playbooks:** `cold-demo-outreach.md`, `beta-outreach-cascade.md`, `CENTRAVITY_DRAFTER_RULES`, and the wiki all write as Layne, one working owner to another.
+  - Founder story: he runs an agency up in Spokane with his own producers, got tired of duct-taping spreadsheets, and built Centravity for his own floor (live sales leaderboards, commission tracking, AI producer coaching).
+  - Greeting is first name only. The value arc and the 15-minute Cal.com CTA are unchanged. The Beta 2.0 offer itself was corrected after this section was first written; see below.
+- **Banned:** "captive" in any form, the prospect's city or state, their full DBA name in a subject or hook, and SaaS buzzwords. `captive agent(s)`, `captive agenc(y|ies)`, and `captive P&C` are also playbook `forbidden_terms`, so they block send.
+- **Directive:** `buildOutreachDirective` no longer passes city or state. It passes `first_name` and marks `agency_name` as context only.
+- **QC Critic:**
+  - New pre-flight `roboticToneInDraft` flags captive phrasing, generic city/state callouts, and buzzwords. It also flags the linked deal's own city, state, and DBA name (the DBA only in subjects and opening lines).
+  - It never flags omitting them. The never-sent `personalization_rationale` and Layne's own Spokane line are exempt.
+  - `CENTRAVITY_CRITIC_RULES` and `BRAND_WALLS` now explicitly allow the generic founder line. Naming his agency, its carrier, Stoops Insurance, or his handles is still a violation, and the three-layer carrier wall is unchanged.
+
+### Tests
+`npm test` runs `check:skills` and then `npm run test:unit`, which is Node's built-in runner on the app's TypeScript (`tests/register.mjs` hooks plus the in-memory `tests/fake-supabase.ts`). `tests/followups.test.ts` covers:
+- manual default;
+- auto-schedule and in-order delivery;
+- cap-queued Step 1 then pending, then scheduling from the real send;
+- cancellation on booking or stage, cron suppression on `replied`, and Pause / Resume / Cancel;
+- a cap-delayed Step 2 deferring Step 3, plus the pure window and resume rules.
+
+`tests/voice.test.ts` covers the robotic-voice pre-flight and the directive.
+
+### Beta 2.0 offer correction (Round 2, first 60 days free)
+The earlier Phase 3H copy still said "$75/month for 60 days", which implied paying $75 during the beta. The real offer:
+- **Round 2 of our beta** / "our second beta group" (Round 1 already ran).
+- **First 60 days free**, with hands-on setup on their floor and direct access to Layne. Cancel anytime.
+- **Locked in at $75/month for life** after the free 60 days if they stay, instead of post-beta retail.
+
+Pacing: Step 1 stays conversational (Spokane floor story, casual mention of a small second round, first 60 days free, 15-minute demo). Step 2 keeps the "finding out on the 3rd is too late" angle and notes Round 2 spots get the first 60 days free on their live floor. Step 3 gives the full close.
+
+`BETA_OFFER_COPY` and `findOutdatedPricing()` now reject "$75/month for 60 days", "$75 a month for 60 days", and close variants, while still blocking $50 and passing "first 60 days free" plus "$75/month" / "$75 a month" as the lifetime lock-in. The live `brand-and-offer` wiki row was updated to match.

@@ -20,12 +20,14 @@ import { callStratt, strattErrorTitle } from "@/lib/stratt/api";
 import type { CriticResult } from "@/lib/stratt/types";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { Tables } from "@/types/database";
+import { queueKind } from "@/lib/centravity/followups";
 import {
-  OUTREACH_STATUS_COLORS,
   canSendStep,
   deliveredVia,
   formatDay,
+  formatWindow,
   sendResultToast,
+  stepBadge,
   stepRow,
   useDealOutreach,
   useOutreachConfig,
@@ -52,6 +54,7 @@ export function OutreachComposer({ task, onPatched, initialStep, showCritic = fa
   const [edits, setEdits] = useState<Partial<Record<OutreachStep, Copy>>>({});
   const [pending, setPending] = useState<"save" | "send" | "critic" | "recipient" | null>(null);
   const [toDraft, setToDraft] = useState<string | null>(null);
+  const [autoSchedule, setAutoSchedule] = useState(false);
 
   const row = stepRow(steps, active);
   const edit = edits[active];
@@ -133,7 +136,11 @@ export function OutreachComposer({ task, onPatched, initialStep, showCritic = fa
 
   async function send() {
     setPending("send");
-    const result = await callStratt<SendOutreachResult>("/api/stratt/send-outreach", { task_id: task.id, step_number: active });
+    const result = await callStratt<SendOutreachResult>("/api/stratt/send-outreach", {
+      task_id: task.id,
+      step_number: active,
+      ...(active === 1 && autoSchedule ? { auto_schedule_followups: true } : {}),
+    });
     setPending(null);
     refresh();
     if (!result.ok) {
@@ -148,7 +155,9 @@ export function OutreachComposer({ task, onPatched, initialStep, showCritic = fa
       body: sent.queued
         ? summary.body
         : `${sent.to_email}. Prospect at ${sent.deal_stage}.${
-            sent.next_step ? ` Step ${sent.next_step.step_number} due ${formatDay(sent.next_step.due_at)}.` : ""
+            sent.next_step
+              ? ` Step ${sent.next_step.step_number} ${sent.followups === "scheduled" ? "auto-sends" : "due"} ${formatDay(sent.next_step.due_at)}.`
+              : ""
           }`,
     });
     if (sent.next_step) setActive(sent.next_step.step_number);
@@ -311,7 +320,7 @@ export function OutreachComposer({ task, onPatched, initialStep, showCritic = fa
         <>
           <div className="mb-2 grid grid-cols-3 gap-1 rounded-lg border border-line bg-obsidian/50 p-1" role="tablist">
             {OUTREACH_STEPS.map((step) => {
-              const status = stepRow(steps, step)?.status ?? "draft";
+              const badge = stepBadge(stepRow(steps, step));
               return (
                 <button
                   key={step}
@@ -324,8 +333,8 @@ export function OutreachComposer({ task, onPatched, initialStep, showCritic = fa
                   }`}
                 >
                   <span>Step {step}</span>
-                  <span className="font-mono text-[9px] uppercase" style={{ color: OUTREACH_STATUS_COLORS[status] }}>
-                    {status.replace(/_/g, " ")}
+                  <span className="font-mono text-[9px] uppercase" style={{ color: badge.color }}>
+                    {badge.label}
                   </span>
                 </button>
               );
@@ -368,8 +377,10 @@ export function OutreachComposer({ task, onPatched, initialStep, showCritic = fa
           <p className="mt-1 text-[11px] text-ink-faint">
             {row?.status === "sent"
               ? `Sent ${formatDay(row.sent_at)} (${deliveredVia(row.resend_id)})`
-              : row?.status === "queued"
-                ? `Queued past the warmup cap - sends ${formatDay(row.scheduled_for)} in the morning window`
+              : row && queueKind(row) === "follow_up"
+                ? `Scheduled follow-up - auto-sends ${formatWindow(row.scheduled_for)} unless the deal moves on or you pause it`
+                : row?.status === "queued"
+                ? `Warmup cap queued - sends ${formatWindow(row.scheduled_for)} in the morning window`
                 : row?.status === "suppressed"
                   ? row.error_note ?? "Suppressed"
                   : row?.status === "failed"
@@ -378,6 +389,24 @@ export function OutreachComposer({ task, onPatched, initialStep, showCritic = fa
                       ? `Due ${formatDay(stepDueAt(step1SentAt, active))}`
                       : "Opt-out line, postal address, and the compliance wall are enforced at send time."}
           </p>
+
+          {active === 1 && !locked && (
+            <label className="mt-2 flex items-start gap-2 text-[11px] text-ink-dim">
+              <input
+                type="checkbox"
+                checked={autoSchedule}
+                onChange={(e) => setAutoSchedule(e.target.checked)}
+                disabled={pending !== null}
+                className="mt-0.5 accent-signal-cyan"
+              />
+              <span>
+                Auto-schedule Step 2 (+3 business days) &amp; Step 3 (+7 business days)
+                <span className="block text-ink-faint">
+                  Sends at 8:00 AM PT on weekdays. Cancels automatically if the deal replies, books, converts, or is lost.
+                </span>
+              </span>
+            </label>
+          )}
 
           <div className="mt-2 flex flex-wrap items-center gap-2">
             {!locked && (

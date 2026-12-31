@@ -222,6 +222,11 @@ export const TOOL_DECLARATIONS: FunctionDeclaration[] = [
       properties: {
         deal_or_agency_search: { type: "string", description: "Agency name, contact, email, or deal UUID." },
         step_number: { type: "integer", description: "1, 2, or 3. Omit to send the next unsent step." },
+        auto_schedule_followups: {
+          type: "boolean",
+          description:
+            "Step 1 only. Default false. Set true only when Layne explicitly asks to auto-schedule Step 2 (+3 business days) and Step 3 (+7 business days); they cancel automatically if the deal replies, books, converts, or is lost.",
+        },
         confirmed: { type: "boolean" },
         confirmation_token: { type: "string" },
       },

@@ -27,8 +27,10 @@ export function centravityMetrics(deals: Deal[]) {
   const beta = saas.filter((deal) => deal.stage === "beta_50");
   const full = saas.filter((deal) => deal.stage === "full_mrr");
   const demoOrLater = countStage(saas, ["demo_booked", "demo_noshow", "beta_50", "full_mrr"]);
-  const open = saas.filter((deal) => ["enriched", "sequence_active", "demo_booked", "demo_noshow"].includes(deal.stage));
+  const open = saas.filter((deal) => ["enriched", "sequence_active", "replied", "demo_booked", "demo_noshow"].includes(deal.stage));
   return {
+    replied: countStage(saas, ["replied"]),
+    lost: countStage(saas, ["closed_lost"]),
     betaMrrCents: sumValue(beta),
     fullMrrCents: sumValue(full),
     betaSeats: beta.length,

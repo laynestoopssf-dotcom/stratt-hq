@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { StrattError } from "@/lib/api/errors";
 import { AGENT_NAME_PATTERN, agentLabel } from "@/lib/agents";
-import { prepareOutreachStep, sendOutreachStep, suppressPendingOutreach } from "@/lib/centravity/sender";
+import { cancelScheduledFollowups, prepareOutreachStep, sendOutreachStep } from "@/lib/centravity/sender";
 import { STEP_LABELS, TRANSPORT_LABELS, betaDefaults, isOutreachClosed } from "@/lib/centravity/sequence";
 import { prepareLorrettaHandoff, reelTitle, sendLorrettaHandoff } from "@/lib/heygen/lorrettaServer";
 import { REEL_SKILL_ID, REEL_WORKSPACE, parseReelDraft } from "@/lib/heygen/reel";
@@ -356,7 +356,7 @@ async function managePipelineDeal({ admin }: Ctx, args: Args<"manage_pipeline_de
 
   const suppressed =
     args.workspace_id === "centravity" && stage !== deal.stage && isOutreachClosed(stage)
-      ? await suppressPendingOutreach(admin, deal.id, `Moved to ${humanize(stage)} by Layne on a Boardroom Call.`)
+      ? await cancelScheduledFollowups(admin, deal.id, `Moved to ${humanize(stage)} by Layne on a Boardroom Call.`)
       : [];
 
   const changes = [
@@ -397,14 +397,16 @@ async function sendApprovedOutreach({ admin }: Ctx, args: Args<"send_approved_ou
 
   const prepared = await prepareOutreachStep(admin, { taskId, stepNumber: args.step_number });
   const { row, step, subject, text, transport, dryRun, usage, env, capReached } = prepared;
+  const autoSchedule = step === 1 && args.auto_schedule_followups === true;
   const scope = "send_approved_outreach";
-  const payload = { deal_id: deal.id, task_id: taskId, row_id: row.id, step, subject, to: row.to_email };
+  const payload = { deal_id: deal.id, task_id: taskId, row_id: row.id, step, subject, to: row.to_email, auto_schedule: autoSchedule };
   const delivery = dryRun
     ? "a dry run (nothing leaves the building)"
     : capReached
       ? `queued for the next weekday window, because today's ${env.dailyCap}-send warmup cap is used up`
       : `a real email through ${TRANSPORT_LABELS[transport]}`;
-  const readBack = `Sending ${STEP_LABELS[step]} to ${row.agency_name ?? deal.entity_name}, ${row.to_name ? `${row.to_name} at ` : ""}${row.to_email}. Subject: "${subject}". This is ${delivery}. Confirm?`;
+  const followups = autoSchedule ? " Steps 2 and 3 will auto-send 3 and 7 business days after Step 1 goes out, unless the deal moves on." : "";
+  const readBack = `Sending ${STEP_LABELS[step]} to ${row.agency_name ?? deal.entity_name}, ${row.to_name ? `${row.to_name} at ` : ""}${row.to_email}. Subject: "${subject}". This is ${delivery}.${followups} Confirm?`;
   const details = {
     agency: row.agency_name ?? deal.entity_name,
     to_email: row.to_email,
@@ -416,6 +418,7 @@ async function sendApprovedOutreach({ admin }: Ctx, args: Args<"send_approved_ou
     transport,
     dry_run: dryRun,
     will_queue: capReached,
+    auto_schedule_followups: autoSchedule,
     sent_today: usage.sent,
     daily_cap: env.dailyCap,
   };
@@ -425,7 +428,7 @@ async function sendApprovedOutreach({ admin }: Ctx, args: Args<"send_approved_ou
     return preview(scope, payload, readBack, details, "Missing or stale confirmation_token. Read this back and ask Layne again; nothing was sent.");
   }
 
-  const result = await sendOutreachStep(admin, { taskId, stepNumber: step });
+  const result = await sendOutreachStep(admin, { taskId, stepNumber: step, autoScheduleFollowups: autoSchedule });
   return {
     summary: `${result.queued ? "queued" : result.dry_run ? "dry run" : "sent"} step ${result.step_number} → ${clip(row.to_email, 30)}`,
     output: { ...result, agency: row.agency_name ?? deal.entity_name },

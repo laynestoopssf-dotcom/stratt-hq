@@ -55,14 +55,18 @@ export function PipelinesView() {
   async function moveTo(deal: Tables<"pipeline_deals">, stage: string) {
     if (stage === deal.stage) return;
     setBusyDealId(deal.id);
-    const { data, error: updateError } = await moveDealToStage(deal, stage);
+    const { data, suppressed, error: updateError } = await moveDealToStage(deal, stage);
     setBusyDealId(null);
-    if (updateError) {
-      toast({ kind: "error", title: "Stage change failed", body: updateError.message });
+    if (updateError || !data) {
+      toast({ kind: "error", title: "Stage change failed", body: updateError?.message });
       return;
     }
     patchLocal(deal.id, data);
-    toast({ kind: "success", title: `${deal.entity_name}`, body: `Moved to ${humanize(stage)}` });
+    toast({
+      kind: "success",
+      title: `${deal.entity_name}`,
+      body: `Moved to ${humanize(stage)}${suppressed.length ? `. Cancelled unsent outreach step${suppressed.length === 1 ? "" : "s"} ${suppressed.join(", ")}.` : ""}`,
+    });
   }
 
   function step(deal: Tables<"pipeline_deals">, direction: -1 | 1) {

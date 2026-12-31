@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Loader2, Mail, Sparkles } from "lucide-react";
+import { CalendarClock, Loader2, Mail, Pause, Play, Sparkles, XCircle } from "lucide-react";
+import { followupControls, followupState, queueKind, type FollowupState } from "@/lib/centravity/followups";
 import { SectionLabel } from "@/components/ui/SectionLabel";
 import { useToast } from "@/components/ui/Toast";
 import { useRealtimeTable } from "@/hooks/useRealtimeTable";
@@ -10,7 +11,93 @@ import { callStratt, strattErrorTitle } from "@/lib/stratt/api";
 import { humanize } from "@/lib/workspaces";
 import type { Tables } from "@/types/database";
 import { OutreachComposer } from "./OutreachComposer";
-import { useDealOutreach } from "./useOutreach";
+import { formatWindow, useDealOutreach, type OutreachRow } from "./useOutreach";
+
+type FollowupAction = "pause" | "cancel" | "resume";
+type FollowupResponse = { ok: true; action: FollowupAction; state: FollowupState; steps: { step_number: number; scheduled_for: string | null }[] };
+
+const ACTION_TOASTS: Record<FollowupAction, string> = {
+  pause: "Follow-ups paused",
+  cancel: "Follow-ups cancelled",
+  resume: "Follow-ups rescheduled",
+};
+
+/** Pause / Cancel / Resume for auto-scheduled Steps 2 and 3. */
+function FollowupControls({ deal, steps }: { deal: Tables<"pipeline_deals">; steps: OutreachRow[] }) {
+  const toast = useToast();
+  const [pending, setPending] = useState<FollowupAction | null>(null);
+  const state = followupState(deal.metadata);
+  const controls = followupControls(steps, state, deal.stage);
+  if (!controls.pause && !controls.resume && !controls.pending) return null;
+
+  const scheduled = steps.filter((row) => row.step_number > 1 && row.status === "queued");
+  const summary = controls.pending
+    ? "Steps 2 and 3 auto-schedule once the warmup-capped Step 1 goes out."
+    : scheduled.length
+      ? scheduled
+          .map((row) => `Step ${row.step_number} ${queueKind(row) === "follow_up" ? "auto-sends" : "cap-queued for"} ${formatWindow(row.scheduled_for)}`)
+          .join(" · ")
+      : "Follow-ups are paused. Send them manually from the composer, or resume the schedule.";
+
+  async function run(action: FollowupAction) {
+    setPending(action);
+    const result = await callStratt<FollowupResponse>("/api/centravity/followups", { deal_id: deal.id, action });
+    setPending(null);
+    if (!result.ok) {
+      toast({ kind: "error", title: strattErrorTitle(result.code, "Follow-up update failed"), body: result.message });
+      return;
+    }
+    const steps = result.data.steps;
+    toast({
+      kind: "success",
+      title: ACTION_TOASTS[action],
+      body: steps.length
+        ? steps.map((step) => `Step ${step.step_number}${step.scheduled_for ? ` → ${formatWindow(step.scheduled_for)}` : ""}`).join(" · ")
+        : "No unsent follow-ups remained.",
+    });
+  }
+
+  const button =
+    "flex min-h-11 items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] transition disabled:opacity-40 md:min-h-0";
+  return (
+    <div className="rounded-md border border-signal-indigo/40 bg-signal-indigo/5 p-2.5">
+      <p className="flex items-start gap-1.5 text-[11px] text-ink-dim">
+        <CalendarClock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-signal-indigo" />
+        <span>{summary}</span>
+      </p>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {controls.pause && (
+          <button type="button" onClick={() => run("pause")} disabled={pending !== null} className={`${button} border-line text-ink-dim hover:text-ink`}>
+            {pending === "pause" ? <Loader2 className="h-3 w-3 animate-spin" /> : <Pause className="h-3 w-3" />}
+            Pause Scheduled Follow-ups
+          </button>
+        )}
+        {controls.resume && (
+          <button
+            type="button"
+            onClick={() => run("resume")}
+            disabled={pending !== null}
+            className={`${button} border-signal-cyan/50 text-signal-cyan hover:bg-signal-cyan/10`}
+          >
+            {pending === "resume" ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
+            Resume Follow-ups
+          </button>
+        )}
+        {controls.cancel && (
+          <button
+            type="button"
+            onClick={() => run("cancel")}
+            disabled={pending !== null}
+            className={`${button} border-signal-crimson/40 text-signal-crimson hover:bg-signal-crimson/10`}
+          >
+            {pending === "cancel" ? <Loader2 className="h-3 w-3 animate-spin" /> : <XCircle className="h-3 w-3" />}
+            Cancel Follow-ups
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
 
 const OUTREACH_SKILL = "cold_demo_outreach";
 const IN_FLIGHT = ["researching", "drafting", "qc_review"];
@@ -165,6 +252,8 @@ export function DealOutreachPanel({ deal }: { deal: Tables<"pipeline_deals"> }) 
           {steps.length ? "Re-draft 3-Step Sequence" : "Draft 3-Step Sequence"}
         </button>
       )}
+
+      {steps.length > 0 && <FollowupControls deal={deal} steps={steps} />}
 
       {task && steps.length > 0 && <OutreachComposer key={task.id} task={task} onPatched={patchLocal} showCritic />}
     </section>

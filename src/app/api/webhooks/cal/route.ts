@@ -2,7 +2,7 @@ import { NextResponse, after } from "next/server";
 import { StrattError, apiError, errorResponse } from "@/lib/api/errors";
 import { agencyFromEmail, parseCalWebhook, type CalBooking } from "@/lib/centravity/cal";
 import { findCentravityDeal, leadRef } from "@/lib/centravity/outreach";
-import { suppressPendingOutreach } from "@/lib/centravity/sender";
+import { cancelScheduledFollowups } from "@/lib/centravity/sender";
 import { CENTRAVITY_TRACK } from "@/lib/centravity/sequence";
 import { isGeminiConfigured } from "@/lib/gemini/client";
 import { getSkill } from "@/lib/skills/loader";
@@ -123,7 +123,7 @@ export async function POST(request: Request) {
   try {
     const admin = createSupabaseAdminClient();
     const { deal, created, matched_by } = await upsertBookingDeal(admin, booking);
-    const suppressed = booking.kind === "booked" ? await suppressPendingOutreach(admin, deal.id, `Demo booked via Cal.com (${booking.event}).`) : [];
+    const suppressed = booking.kind === "booked" ? await cancelScheduledFollowups(admin, deal.id, `Demo booked via Cal.com (${booking.event}).`) : [];
     const heartbeat = await healHeartbeat(admin, WORKSPACE, "demo_followup_within_24h");
 
     const meta = asObject(deal.metadata);

@@ -132,7 +132,7 @@ export function AnalyticsView() {
             <Kpi label="Beta MRR" value={formatCents(centravity.betaMrrCents)} sub={`${centravity.betaSeats} beta seat(s) · $75/mo`} tone="#06b6d4" />
             <Kpi label="Full MRR" value={formatCents(centravity.fullMrrCents)} sub={`${centravity.fullSeats} full plan(s)`} tone="#10b981" />
             <Kpi label="Demo → beta" value={formatRate(centravity.demoToBeta)} sub={`${centravity.demos} reached demo`} />
-            <Kpi label="Active pipeline" value={formatCents(centravity.pipelineCents)} sub={`${centravity.openDeals} open deal(s)`} />
+            <Kpi label="Active pipeline" value={formatCents(centravity.pipelineCents)} sub={`${centravity.openDeals} open · ${centravity.replied} replied · ${centravity.lost} lost`} />
           </div>
           <div className="mt-3">
             <div className="mb-1 flex justify-between font-mono text-[10px] text-ink-faint">

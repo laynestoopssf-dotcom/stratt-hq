@@ -13,7 +13,9 @@ import {
   copyPayload,
   isCentravityOutboundSkill,
   outdatedPricingInDraft,
+  roboticToneInDraft,
   validateCentravityDraft,
+  type ProspectContext,
 } from "@/lib/centravity/compliance";
 import type { Database, Json, Tables } from "@/types/database";
 import type { CriticResult } from "./types";
@@ -45,7 +47,7 @@ const VERDICT_JSON_SCHEMA = {
 
 const BRAND_WALLS = `STRATT runs strictly separated ventures. Cross-brand bleed is an outside-business-activity (OBA) violation:
 - Stoops Insurance / The Bearded Agent: a licensed insurance agent's PUBLIC community brand. Top-of-funnel and partner handoff only. Never product solicitation, quotes, premiums, coverage, underwriting promises, or any personal data.
-- Centravity: independent B2B SaaS for agency owners. Must never imply carrier endorsement or reference the agent's insurance practice.
+- Centravity: independent B2B SaaS for agency owners. Must never imply carrier endorsement or name the agent's insurance practice. A generic founder line ("I run an agency up in Spokane with my own producers") is allowed; naming that agency, its carrier, or his handles is not.
 - Bearded Apparel: lifestyle retail (apparel + cosmetic grooming), currently PRE-LAUNCH: no store, orders, customers, reviews, or sales exist yet, so any claim that they do is a violation, and market numbers must be framed as estimates. Zero insurance language and no reference to The Bearded Agent or Centravity.
 - Neon Safari and Little Blueberry: family content and books. Only Neon Safari -> Little Blueberry bridging is allowed. Little Blueberry KDP packs must respect Amazon metadata limits and disclose AI-generated artwork; Layne approves artwork and performs the final KDP upload himself.`;
 
@@ -77,6 +79,7 @@ function deterministicChecks(
   task: Tables<"task_queue">,
   workspace: Tables<"workspaces">,
   skill: Skill | undefined,
+  prospect: ProspectContext = {},
 ): string[] {
   const violations: string[] = [];
   const { keys, strings } = collectText(task.workspace_id === "centravity" ? copyPayload(task.draft_payload) : task.draft_payload);
@@ -91,7 +94,10 @@ function deterministicChecks(
       violations.push(`Centravity compliance wall: ${violation}`);
     }
     for (const violation of outdatedPricingInDraft(task.skill_name, task.draft_payload)) {
-      violations.push(`Outdated pricing: ${violation}`);
+      violations.push(`Pricing: ${violation}`);
+    }
+    for (const violation of roboticToneInDraft(task.skill_name, task.draft_payload, prospect)) {
+      violations.push(`Robotic voice: ${violation}`);
     }
   }
 
@@ -155,6 +161,16 @@ function deterministicChecks(
   }
 
   return violations;
+}
+
+/** The linked Centravity prospect's city, state, and agency name, for the robotic-voice pre-flight. */
+async function prospectContext(admin: Admin, task: Tables<"task_queue">): Promise<ProspectContext> {
+  if (task.workspace_id !== "centravity" || !task.deal_id) return {};
+  const { data: deal } = await admin.from("pipeline_deals").select("entity_name, metadata").eq("id", task.deal_id).maybeSingle();
+  if (!deal) return {};
+  const meta = deal.metadata && typeof deal.metadata === "object" && !Array.isArray(deal.metadata) ? deal.metadata : {};
+  const text = (value: Json | undefined) => (typeof value === "string" ? value : null);
+  return { city: text(meta.city), state: text(meta.state), agencyName: deal.entity_name };
 }
 
 function criticPrompts(
@@ -221,7 +237,7 @@ export async function runCritic(
   if (!task) throw new StrattError("task_not_found", "Mission not found.", 404);
   if (task.status === "approved") throw new StrattError("task_closed", "Approved missions cannot be re-evaluated.", 409);
 
-  const [{ data: workspace, error: workspaceError }, { data: criticCard }, skill, wiki] = await Promise.all([
+  const [{ data: workspace, error: workspaceError }, { data: criticCard }, skill, wiki, prospect] = await Promise.all([
     admin.from("workspaces").select("*").eq("id", task.workspace_id).single(),
     admin
       .from("agent_cards")
@@ -232,12 +248,13 @@ export async function runCritic(
       .maybeSingle(),
     getSkill(task.skill_name),
     loadBrandWikiContext(admin, task.workspace_id),
+    prospectContext(admin, task),
   ]);
   if (workspaceError || !workspace) throw new StrattError("workspace_lookup_failed", workspaceError?.message ?? "Missing workspace", 500);
 
   await admin.from("task_queue").update({ status: "qc_review", critic_passed: false }).eq("id", taskId);
 
-  const preflight = deterministicChecks(task, workspace, skill);
+  const preflight = deterministicChecks(task, workspace, skill, prospect);
   const { system, prompt } = criticPrompts(task, workspace, criticCard, skill, preflight, wiki);
 
   const ledger = { workspace_id: task.workspace_id, agent_card_id: criticCard?.id, task_id: taskId, run_type: "critic" } as const;

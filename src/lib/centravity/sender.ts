@@ -3,6 +3,15 @@ import { createHash } from "node:crypto";
 import { StrattError } from "@/lib/api/errors";
 import { validateCentravityOutboundCopy } from "./compliance";
 import { ensureSubject, fillPlaceholders, tidyBody, toHtml, withFooter } from "./copy";
+import {
+  drainDecision,
+  followUpNote,
+  followUpSchedule,
+  followupState,
+  resumeSchedule,
+  withFollowupState,
+  type FollowupState,
+} from "./followups";
 import { outreachEnv, outreachTransport, providerId, sentToday, type OutreachEnv } from "./outreach";
 import {
   CENTRAVITY_TRACK,
@@ -29,7 +38,13 @@ type Admin = ReturnType<typeof createSupabaseAdminClient>;
 const RESEND_URL = "https://api.resend.com/emails";
 const MAKE_TIMEOUT_MS = 25_000;
 
-export type SendOutreachInput = { taskId: string; stepNumber?: OutreachStep; dryRun?: boolean };
+export type SendOutreachInput = {
+  taskId: string;
+  stepNumber?: OutreachStep;
+  dryRun?: boolean;
+  /** Step 1 only: queue Steps 2 and 3 at +3 / +7 business days once step 1 actually sends. */
+  autoScheduleFollowups?: boolean;
+};
 
 type Message = { rowId: string; dealId: string; step: OutreachStep; to: string; subject: string; text: string };
 
@@ -213,8 +228,8 @@ export async function prepareOutreachStep(admin: Admin, { taskId, stepNumber, dr
   const text = withFooter(copy.body, env.postalAddress);
   assertCompliant(env, { subject: copy.subject, body: text });
   if (step === 1) {
-    // Step 1 promotes the later drafts to ready_to_send, so they must clear the wall now too.
-    for (const later of rows.filter((candidate) => candidate.step_number > 1 && candidate.status === "draft")) {
+    // Step 1 promotes (or auto-schedules) the later steps, so they must clear the wall now too.
+    for (const later of rows.filter((candidate) => candidate.step_number > 1 && ["draft", "ready_to_send", "failed"].includes(candidate.status))) {
       assertCompliant(env, { subject: later.subject, body: later.body_text }, `step ${later.step_number} `);
     }
   }
@@ -235,6 +250,7 @@ export async function sendOutreachStep(admin: Admin, input: SendOutreachInput): 
     admin,
     input,
   );
+  const scheduleFollowups = step === 1 && (Boolean(input.autoScheduleFollowups) || followupState(deal.metadata) === "pending");
 
   if (capReached) {
     const scheduledFor = nextWeekdayWindow().toISOString();
@@ -255,6 +271,14 @@ export async function sendOutreachStep(admin: Admin, input: SendOutreachInput): 
       if (taskError) throw new StrattError("task_update_failed", taskError.message, 500);
       queuedTaskStatus = "approved";
     }
+    if (scheduleFollowups) {
+      // Steps 2 and 3 are timed from step 1's real send, so the cron schedules them when it drains step 1.
+      const { error: dealError } = await admin
+        .from("pipeline_deals")
+        .update({ metadata: withFollowupState(deal.metadata, "pending") })
+        .eq("id", deal.id);
+      if (dealError) throw new StrattError("deal_update_failed", dealError.message, 500);
+    }
     return {
       ok: true,
       step_number: step,
@@ -268,6 +292,7 @@ export async function sendOutreachStep(admin: Admin, input: SendOutreachInput): 
       deal_stage: deal.stage,
       task_status: queuedTaskStatus,
       next_step: null,
+      followups: scheduleFollowups ? "pending" : null,
       sent_today: usage.sent,
       daily_cap: env.dailyCap,
     };
@@ -291,13 +316,26 @@ export async function sendOutreachStep(admin: Admin, input: SendOutreachInput): 
   if (sentError) throw new StrattError("outreach_update_failed", sentError.message, 500);
 
   let taskStatus = task.status;
+  const scheduled = scheduleFollowups ? followUpSchedule(sentAt, rows) : [];
   if (step === 1) {
-    await admin
-      .from("outreach_emails")
-      .update({ status: "ready_to_send" })
-      .eq("deal_id", deal.id)
-      .gt("step_number", 1)
-      .eq("status", "draft");
+    if (scheduleFollowups) {
+      for (const { step: later, scheduled_for } of scheduled) {
+        const { error } = await admin
+          .from("outreach_emails")
+          .update({ status: "queued", scheduled_for, error_note: followUpNote(later) })
+          .eq("deal_id", deal.id)
+          .eq("step_number", later)
+          .in("status", ["draft", "ready_to_send", "failed"]);
+        if (error) throw new StrattError("outreach_update_failed", error.message, 500);
+      }
+    } else {
+      await admin
+        .from("outreach_emails")
+        .update({ status: "ready_to_send" })
+        .eq("deal_id", deal.id)
+        .gt("step_number", 1)
+        .eq("status", "draft");
+    }
     if (task.status !== "approved") {
       const { error } = await admin.from("task_queue").update({ status: "approved" }).eq("id", task.id);
       if (error) throw new StrattError("task_update_failed", error.message, 500);
@@ -306,12 +344,13 @@ export async function sendOutreachStep(admin: Admin, input: SendOutreachInput): 
   }
 
   const stage = furthestStage(trackStages("centravity", CENTRAVITY_TRACK), deal.stage, "sequence_active");
+  const metadata = scheduleFollowups ? withFollowupState(deal.metadata, "scheduled") : asObject(deal.metadata);
   const { error: dealError } = await admin
     .from("pipeline_deals")
     .update({
       stage,
       last_activity_at: sentAt,
-      metadata: { ...asObject(deal.metadata), last_outreach_step: step, last_outreach_at: sentAt, last_outreach_transport: transport },
+      metadata: { ...metadata, last_outreach_step: step, last_outreach_at: sentAt, last_outreach_transport: transport },
     })
     .eq("id", deal.id);
   if (dealError) throw new StrattError("deal_update_failed", dealError.message, 500);
@@ -333,21 +372,32 @@ export async function sendOutreachStep(admin: Admin, input: SendOutreachInput): 
     deal_stage: stage,
     task_status: taskStatus,
     next_step: nextStep ? { step_number: nextStep, due_at: stepDueAt(step1SentAt, nextStep)?.toISOString() ?? null } : null,
+    followups: scheduled.length ? "scheduled" : null,
     sent_today: usage.sent + (dryRun ? 0 : 1),
     daily_cap: env.dailyCap,
   };
 }
 
-export type QueueDrainResult = { due: number; sent: number; requeued: number; failed: { row_id: string; code: string }[] };
+export type QueueDrainResult = {
+  due: number;
+  sent: number;
+  requeued: number;
+  /** Follow-ups pushed to the next window because the previous step is unsent or went out today. */
+  deferred: number;
+  /** Due rows whose prospect has left cold outreach. */
+  suppressed: number;
+  failed: { row_id: string; code: string }[];
+};
 
 /**
- * Weekday cron: sends queued steps that are due, oldest first, until the warmup cap is hit again. Each send
- * goes through sendOutreachStep, so every guard and the compliance wall run again at dispatch time.
+ * Weekday cron: sends queued steps that are due (warmup-cap overflow and auto-scheduled follow-ups), oldest
+ * first, until the warmup cap is hit again. Each send goes through sendOutreachStep, so every guard and the
+ * compliance wall run again at dispatch time.
  */
 export async function drainOutreachQueue(admin: Admin, now = new Date()): Promise<QueueDrainResult> {
   const { data: due, error } = await admin
     .from("outreach_emails")
-    .select("id, task_id, step_number")
+    .select("id, deal_id, task_id, step_number")
     .eq("status", "queued")
     .lte("scheduled_for", now.toISOString())
     .order("scheduled_for")
@@ -355,10 +405,35 @@ export async function drainOutreachQueue(admin: Admin, now = new Date()): Promis
     .limit(100);
   if (error) throw new StrattError("outreach_lookup_failed", error.message, 500);
 
-  const result: QueueDrainResult = { due: due.length, sent: 0, requeued: 0, failed: [] };
+  const result: QueueDrainResult = { due: due.length, sent: 0, requeued: 0, deferred: 0, suppressed: 0, failed: [] };
   for (const row of due) {
     if (!row.task_id) {
       result.failed.push({ row_id: row.id, code: "task_missing" });
+      continue;
+    }
+    const [{ data: deal, error: dealError }, { data: siblings, error: siblingsError }] = await Promise.all([
+      admin.from("pipeline_deals").select("stage").eq("id", row.deal_id).maybeSingle(),
+      admin.from("outreach_emails").select("step_number, status, sent_at, scheduled_for, error_note").eq("deal_id", row.deal_id),
+    ]);
+    if (dealError || siblingsError) {
+      result.failed.push({ row_id: row.id, code: "outreach_lookup_failed" });
+      continue;
+    }
+    const current = siblings.find((candidate) => candidate.step_number === row.step_number);
+    if (current?.status !== "queued") continue;
+    const decision = drainDecision({ ...current, step_number: row.step_number }, siblings, deal?.stage ?? null, now);
+    if (decision.action === "suppress") {
+      await cancelScheduledFollowups(admin, row.deal_id, decision.reason);
+      result.suppressed++;
+      continue;
+    }
+    if (decision.action === "defer") {
+      await admin
+        .from("outreach_emails")
+        .update({ scheduled_for: nextWeekdayWindow(now).toISOString() })
+        .eq("id", row.id)
+        .eq("status", "queued");
+      result.deferred++;
       continue;
     }
     try {
@@ -389,13 +464,81 @@ export async function drainOutreachQueue(admin: Admin, now = new Date()): Promis
 }
 
 /** A booked demo (or a manual move past cold outreach) ends the sequence: every unsent step is suppressed. */
-export async function suppressPendingOutreach(admin: Admin, dealId: string, note: string) {
+export async function suppressPendingOutreach(admin: Admin, dealId: string, note: string, { fromStep = 1 }: { fromStep?: number } = {}) {
   const { data, error } = await admin
     .from("outreach_emails")
     .update({ status: "suppressed", error_note: note.slice(0, 500), scheduled_for: null })
     .eq("deal_id", dealId)
-    .in("status", ["draft", "ready_to_send", "queued", "failed"])
+    .gte("step_number", fromStep)
+    .in("status", [...SENDABLE_STATUSES])
     .select("step_number");
   if (error) throw new StrattError("outreach_update_failed", error.message, 500);
   return (data ?? []).map((row) => row.step_number).sort();
+}
+
+/**
+ * The one exit for scheduled follow-ups: Cal.com bookings, every stage move off cold outreach (drawer, board,
+ * Boardroom Call), and the drawer's Cancel button. `fromStep: 2` keeps an unsent step 1 alive.
+ */
+export async function cancelScheduledFollowups(admin: Admin, dealId: string, reason: string, { fromStep = 1 }: { fromStep?: number } = {}) {
+  const suppressed = await suppressPendingOutreach(admin, dealId, reason, { fromStep });
+  const { data: deal } = await admin.from("pipeline_deals").select("metadata").eq("id", dealId).maybeSingle();
+  if (deal && followupState(deal.metadata) && followupState(deal.metadata) !== "cancelled") {
+    const { error } = await admin.from("pipeline_deals").update({ metadata: withFollowupState(deal.metadata, "cancelled") }).eq("id", dealId);
+    if (error) throw new StrattError("deal_update_failed", error.message, 500);
+  }
+  return suppressed;
+}
+
+export type FollowupAction = "pause" | "cancel" | "resume";
+export type FollowupActionResult = { ok: true; action: FollowupAction; state: FollowupState; steps: { step_number: number; scheduled_for: string | null }[] };
+
+/** Deal drawer controls for auto-scheduled Steps 2 and 3. */
+export async function manageFollowups(admin: Admin, dealId: string, action: FollowupAction, now = new Date()): Promise<FollowupActionResult> {
+  const { data: deal, error } = await admin.from("pipeline_deals").select("*").eq("id", dealId).eq("workspace_id", "centravity").maybeSingle();
+  if (error) throw new StrattError("deal_lookup_failed", error.message, 500);
+  if (!deal) throw new StrattError("deal_not_found", "Centravity prospect not found.", 404);
+
+  if (action === "cancel") {
+    const suppressed = await cancelScheduledFollowups(admin, deal.id, "Follow-ups cancelled by Layne.", { fromStep: 2 });
+    return { ok: true, action, state: "cancelled", steps: suppressed.map((step_number) => ({ step_number, scheduled_for: null })) };
+  }
+
+  if (isOutreachClosed(deal.stage)) {
+    throw new StrattError("already_booked", `Prospect is at ${deal.stage}; cold outreach is closed.`, 409);
+  }
+  const { data: rows, error: rowsError } = await admin.from("outreach_emails").select("*").eq("deal_id", deal.id).order("step_number");
+  if (rowsError) throw new StrattError("outreach_lookup_failed", rowsError.message, 500);
+
+  if (action === "pause") {
+    const { data: paused, error: pauseError } = await admin
+      .from("outreach_emails")
+      .update({ status: "ready_to_send", scheduled_for: null, error_note: "Follow-ups paused by Layne; send manually or resume." })
+      .eq("deal_id", deal.id)
+      .gt("step_number", 1)
+      .eq("status", "queued")
+      .select("step_number");
+    if (pauseError) throw new StrattError("outreach_update_failed", pauseError.message, 500);
+    if (!paused.length) throw new StrattError("nothing_scheduled", "No follow-ups are scheduled for this prospect.", 409);
+    const { error: dealError } = await admin.from("pipeline_deals").update({ metadata: withFollowupState(deal.metadata, "paused", now) }).eq("id", deal.id);
+    if (dealError) throw new StrattError("deal_update_failed", dealError.message, 500);
+    return { ok: true, action, state: "paused", steps: paused.map((row) => ({ step_number: row.step_number, scheduled_for: null })) };
+  }
+
+  const step1SentAt = rows.find((row) => row.step_number === 1 && row.status === "sent")?.sent_at;
+  if (!step1SentAt) throw new StrattError("step_out_of_order", "Send step 1 before scheduling follow-ups.", 409);
+  const schedule = resumeSchedule(step1SentAt, rows, now);
+  if (!schedule.length) throw new StrattError("nothing_scheduled", "No unsent follow-ups to resume.", 409);
+  for (const { step, scheduled_for } of schedule) {
+    const { error: queueError } = await admin
+      .from("outreach_emails")
+      .update({ status: "queued", scheduled_for, error_note: followUpNote(step) })
+      .eq("deal_id", deal.id)
+      .eq("step_number", step)
+      .in("status", ["draft", "ready_to_send", "failed"]);
+    if (queueError) throw new StrattError("outreach_update_failed", queueError.message, 500);
+  }
+  const { error: dealError } = await admin.from("pipeline_deals").update({ metadata: withFollowupState(deal.metadata, "scheduled", now) }).eq("id", deal.id);
+  if (dealError) throw new StrattError("deal_update_failed", dealError.message, 500);
+  return { ok: true, action, state: "scheduled", steps: schedule.map(({ step, scheduled_for }) => ({ step_number: step, scheduled_for })) };
 }

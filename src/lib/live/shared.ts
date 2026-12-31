@@ -140,6 +140,7 @@ export const liveToolArgs = {
   send_approved_outreach: z.object({
     deal_or_agency_search: z.string().trim().min(2).max(200),
     step_number: optional(num(z.union([z.literal(1), z.literal(2), z.literal(3)]))),
+    auto_schedule_followups: optional(bool),
     confirmed: bool,
     confirmation_token: optional(z.string().max(200)),
   }),

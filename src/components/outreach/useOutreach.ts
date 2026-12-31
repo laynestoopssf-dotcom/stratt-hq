@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRealtimeTable } from "@/hooks/useRealtimeTable";
 import { callStratt } from "@/lib/stratt/api";
+import { queueKind } from "@/lib/centravity/followups";
 import { TRANSPORT_LABELS, type OutreachConfig, type OutreachStep, type SendOutreachResult } from "@/lib/centravity/sequence";
 import type { Tables } from "@/types/database";
 
@@ -41,6 +42,15 @@ export function useDealOutreach(dealId: string | null) {
   return { steps, loading };
 }
 
+/** Tab badge for a step: queued rows say whether they are an auto-scheduled follow-up or warmup-cap overflow. */
+export function stepBadge(row: OutreachRow | undefined) {
+  const kind = row ? queueKind(row) : null;
+  if (kind === "follow_up") return { label: "scheduled", color: "#a78bfa" };
+  if (kind === "warmup_cap") return { label: "cap queued", color: OUTREACH_STATUS_COLORS.queued };
+  const status = row?.status ?? "draft";
+  return { label: status.replace(/_/g, " "), color: OUTREACH_STATUS_COLORS[status] };
+}
+
 export const stepRow = (steps: OutreachRow[], step: number) => steps.find((row) => row.step_number === step);
 
 export function canSendStep(steps: OutreachRow[], step: OutreachStep) {
@@ -62,13 +72,29 @@ export function formatDay(value: Date | string | null | undefined) {
   return new Date(value).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
 }
 
+/** "Wed, Jan 7, 8:00 AM PT" for queued sends, always in the Pacific send window's zone. */
+export function formatWindow(value: Date | string | null | undefined) {
+  if (!value) return "-";
+  const date = new Date(value).toLocaleString("en-US", {
+    timeZone: "America/Los_Angeles",
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  return `${date} PT`;
+}
+
 /** Toast copy for a send result: sent, recorded as a dry run, or queued past the warmup cap. */
 export function sendResultToast(result: SendOutreachResult) {
   if (result.queued) {
     return {
       kind: "info" as const,
       title: `Step ${result.step_number} queued`,
-      body: `Warmup cap ${result.sent_today} / ${result.daily_cap} reached. Sends ${formatDay(result.scheduled_for)} in the morning window.`,
+      body: `Warmup cap ${result.sent_today} / ${result.daily_cap} reached. Sends ${formatDay(result.scheduled_for)} in the morning window.${
+        result.followups === "pending" ? " Steps 2 and 3 auto-schedule once it goes out." : ""
+      }`,
     };
   }
   return {

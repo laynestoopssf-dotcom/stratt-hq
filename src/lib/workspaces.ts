@@ -32,7 +32,7 @@ export const WORKSPACES: Record<WorkspaceSlug, WorkspaceConfig> = {
       {
         key: "saas_pipeline",
         label: "SaaS Pipeline",
-        stages: ["enriched", "sequence_active", "demo_booked", "demo_noshow", "beta_50", "full_mrr"],
+        stages: ["enriched", "sequence_active", "replied", "demo_booked", "demo_noshow", "beta_50", "full_mrr", "closed_lost"],
       },
     ],
     quickSkills: [
@@ -140,6 +140,8 @@ const STAGE_LABELS: Record<string, string> = {
   beta_50: "Beta ($75)",
   full_mrr: "Full MRR",
   demo_noshow: "Demo No-Show",
+  replied: "Replied",
+  closed_lost: "Closed / Lost",
   qr_scan: "QR Scan",
   parent_optin: "Parent Opt-In",
 };

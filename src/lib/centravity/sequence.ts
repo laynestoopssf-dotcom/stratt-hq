@@ -3,7 +3,7 @@ import type { Json } from "@/types/database";
 
 export const CENTRAVITY_TRACK = "saas_pipeline";
 
-/** Beta 2.0 seat: $75/mo for 60 days. */
+/** Beta 2.0 seat: first 60 days free, then $75/mo locked in for life. */
 export const BETA_PRICE_CENTS = 7500;
 export const BETA_PLAN = "beta_75";
 /** Stage key predates Beta 2.0 pricing; renaming it would need a data migration across deals and the Cal webhook. */
@@ -49,8 +49,11 @@ export const STEP_LABELS: Record<OutreachStep, string> = {
   3: "Step 3 - Breakup (+7 bd)",
 };
 
-/** Once a prospect books (or has booked and no-showed) or converts, cold outreach stops. */
-export const OUTREACH_CLOSED_STAGES = ["demo_booked", "demo_noshow", "beta_50", "full_mrr"] as const;
+/** Cold outreach runs only while a prospect sits in these stages. */
+export const COLD_OUTREACH_STAGES = ["enriched", "sequence_active"] as const;
+
+/** Once a prospect replies, books (or has booked and no-showed), converts, or is lost, cold outreach stops. */
+export const OUTREACH_CLOSED_STAGES = ["replied", "demo_booked", "demo_noshow", "beta_50", "full_mrr", "closed_lost"] as const;
 
 export const SENDABLE_STATUSES = ["draft", "ready_to_send", "queued", "failed"] as const;
 
@@ -58,21 +61,22 @@ export function isOutreachClosed(stage: string) {
   return (OUTREACH_CLOSED_STAGES as readonly string[]).includes(stage);
 }
 
-export function addBusinessDays(from: Date, days: number) {
-  const date = new Date(from);
-  let remaining = days;
-  while (remaining > 0) {
-    date.setUTCDate(date.getUTCDate() + 1);
-    const day = date.getUTCDay();
-    if (day !== 0 && day !== 6) remaining--;
-  }
-  return date;
-}
-
-/** When a follow-up step is due, given step 1's send time. */
+/**
+ * When a follow-up step is due: the SEND_WINDOW_HOUR Pacific window on the Nth Pacific business day after
+ * step 1 was sent. The same instant drives the "Due" label and the auto-scheduled `scheduled_for`.
+ */
 export function stepDueAt(step1SentAt: string | null | undefined, step: OutreachStep) {
   if (!step1SentAt) return null;
-  return addBusinessDays(new Date(step1SentAt), STEP_OFFSET_BUSINESS_DAYS[step]);
+  const day = pacificDay(new Date(step1SentAt));
+  let cursor = new Date(Date.UTC(day.year, day.month - 1, day.day, 12));
+  for (let remaining = STEP_OFFSET_BUSINESS_DAYS[step]; remaining > 0; ) {
+    cursor = new Date(cursor.getTime() + 24 * 60 * 60 * 1000);
+    if (cursor.getUTCDay() !== 0 && cursor.getUTCDay() !== 6) remaining--;
+  }
+  return pacificInstant(
+    { year: cursor.getUTCFullYear(), month: cursor.getUTCMonth() + 1, day: cursor.getUTCDate(), weekday: cursor.getUTCDay() },
+    SEND_WINDOW_HOUR,
+  );
 }
 
 export const emailSubjectField = (step: OutreachStep) => `email_${step}_subject`;
@@ -120,6 +124,13 @@ export function nextWeekdayWindow(now = new Date()) {
   );
 }
 
+/** Today's send window if it is a weekday and the window is still ahead, else the next weekday window. */
+export function windowOnOrAfter(now = new Date()) {
+  const today = pacificDay(now);
+  const window = pacificInstant(today, SEND_WINDOW_HOUR);
+  return ![0, 6].includes(today.weekday) && window.getTime() >= now.getTime() ? window : nextWeekdayWindow(now);
+}
+
 export const isWeekendPacific = (now = new Date()) => [0, 6].includes(pacificDay(now).weekday);
 
 /** GET /api/stratt/send-outreach */
@@ -154,6 +165,8 @@ export type SendOutreachResult = {
   deal_stage: string;
   task_status: string;
   next_step: { step_number: OutreachStep; due_at: string | null } | null;
+  /** Step 1 only: follow-ups auto-scheduled now, or pending until a cap-queued step 1 actually sends. */
+  followups: "scheduled" | "pending" | null;
   sent_today: number;
   daily_cap: number;
 };
